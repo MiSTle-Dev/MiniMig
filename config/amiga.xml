@@ -23,6 +23,7 @@
   </actions>
   <menu label="MiniMig MiSTle">
     <fileselector label="Floppy DF0:" ext="adf" index="0" />
+    <cfgselector label="Config" ext="amiga.ini" default="amiga.ini"/>
     <menu label="System">
       <list label="CPU:" id="T" default="0" action="reset">
         <listentry label="68000" value="0" />
