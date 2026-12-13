@@ -1,9 +1,20 @@
 `timescale 1ns/1ps
 // Same external protocol checks run against the full-line and small-cache FSMs.
-module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
+module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0, DATA_CACHE=1);
   reg clk=0; always #5 clk=~clk;
   reg rst=1, cpu_cs=0, cpu_we=0, cpu_ir=0, cpu_dr=0;
-  reg cache_inhibit=0, cacheline_clr=0;
+  // req_enable stays high during a peripheral cycle while RAM CS stays low.
+  reg peripheral_req=0;
+  wire cpu_req=cpu_cs || peripheral_req;
+  wire cpu_restore=cpu_req && !cpu_cs;
+  reg cpu_we_r=0, cpu_ir_r=0, cpu_dr_r=0;
+  always @(posedge clk) begin
+    cpu_we_r <= cpu_we;
+    cpu_ir_r <= cpu_ir;
+    cpu_dr_r <= cpu_dr;
+  end
+  reg cache_inhibit=0, cacheline_clr=0, cache_clear=0;
+  reg [3:0] cpu_cache_ctrl=4'b0001;
   reg [26:0] cpu_adr=0;
   reg [15:0] cpu_dat_w=0, sdr_dat_r=0;
   reg [1:0] cpu_bs=3;
@@ -19,24 +30,38 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
   reg [15:0] memory[0:8191];
   integer delay_cycles=0, beats_left=0, first_word=0, writes=0, requests=0, index;
   reg busy_override=0;
+  // Let the following request present its address before the low-CS clock.
+  reg direct_handoff=0;
 `ifndef SMALL_CACHE
   reg [31:0] line_before_reset;
 `endif
   cpu_cache_new
 `ifdef SMALL_CACHE
-  #(.unaligned_write_combine(LEGACY_WRITE_COMBINE))
+  #(.data_cache(DATA_CACHE), .unaligned_write_combine(LEGACY_WRITE_COMBINE))
 `endif
   dut (
-    .clk(clk), .rst(rst), .cache_en(1'b1), .clk28_en(1'b1),
-    .cpu_cache_ctrl(4'b0001), .cache_inhibit(cache_inhibit), .cacheline_clr(cacheline_clr),
+    .clk(clk),
+`ifdef SMALL_CACHE
+    .rstn(!rst), .clr(cache_clear),
+`else
+    .rst(rst),
+`endif
+    .cache_en(1'b1), .clk28_en(1'b1),
+    .cpu_cache_ctrl(cpu_cache_ctrl), .cache_inhibit(cache_inhibit), .cacheline_clr(cacheline_clr),
     .cpu_cs(cpu_cs), .cpu_adr(cpu_adr), .cpu_bs(cpu_bs),
 `ifdef SMALL_CACHE
+    .cpu_restore(cpu_restore),
     .cpu_longword(cpu_longword), .cpu_long_cand(cpu_long_cand),
     .cpu_dat_w_lo(cpu_dat_w_lo), .cpu_dat_r_hi(cpu_dat_r_hi),
 `else
     .cpu_32bit(1'b0),
 `endif
-    .cpu_we(cpu_we), .cpu_ir(cpu_ir), .cpu_dr(cpu_dr), .cpu_dat_w(cpu_dat_w),
+`ifdef SMALL_CACHE
+    .cpu_we(cpu_we_r), .cpu_ir(cpu_ir_r), .cpu_dr(cpu_dr_r),
+`else
+    .cpu_we(cpu_we), .cpu_ir(cpu_ir), .cpu_dr(cpu_dr),
+`endif
+    .cpu_dat_w(cpu_dat_w),
     .cpu_dat_r(cpu_dat_r), .cpu_ack(cpu_ack),
     .sdr_dat_r(sdr_dat_r), .sdr_read_req(sdr_read_req), .sdr_read_ack(sdr_read_ack),
     .sdr_read_pre(sdr_read_pre), .sdr_adr(sdr_adr), .sdr_dat_w(sdr_dat_w),
@@ -119,7 +144,7 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
           if(timeout>80) $fatal(1,"Read timed out at %h state=%0d",address,dut.cpu_sm_state);
         end
       end
-      tick; cpu_cs=0; idle(20);
+      tick; cpu_cs=0; if(!direct_handoff) idle(20);
     end
   endtask
 `ifdef SMALL_CACHE
@@ -194,7 +219,33 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
           if(timeout>100) $fatal(1,"Wide read timeout at %h state=%0d",address,dut.cpu_sm_state);
         end
       end
-      tick; cpu_cs=0; idle(20); cpu_long_cand=0;
+      tick; cpu_cs=0; if(!direct_handoff) idle(20); cpu_long_cand=0;
+    end
+  endtask
+  // TG68K presents address/type before req_enable/CS, then advances on the
+  // rising edge that consumes ACK. Do not hold the completed request in WAIT.
+  // Check first-cycle ACK after this setup, as well as the returned data.
+  task predicted_read;
+    input integer address;
+    input instruction, paired, fast;
+    begin
+      cpu_adr=address; cpu_we=0; cpu_ir=instruction; cpu_dr=!instruction;
+      cpu_bs=3; cpu_long_cand=paired; cpu_cs=0;
+      @(posedge clk); #2;
+      cpu_cs=1;
+      @(posedge clk); #2;
+      if(cpu_ack !== fast)
+        $fatal(1,"Wrong first-cycle ACK at %h: expected fast=%b",address,fast);
+      if(!fast) begin @(posedge clk); #2; end
+      if(cpu_ack!==1 || cpu_dat_r!==memory[address/2+(paired ? 1 : 0)] ||
+         (paired && cpu_dat_r_hi!==memory[address/2]))
+        $fatal(1,"Prediction read mismatch at %h: got %h/%h expected %h/%h",
+               address,cpu_dat_r_hi,cpu_dat_r,memory[address/2],
+               memory[address/2+(paired ? 1 : 0)]);
+      // Return immediately after consuming ACK so the next call can present
+      // its address on the same CPU advance edge, before the low-CS clock.
+      @(posedge clk); #2;
+      cpu_cs=0; cpu_ir=0; cpu_dr=0; cpu_long_cand=0;
     end
   endtask
   task wide_write;
@@ -221,10 +272,97 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
         $fatal(1,"Wide write did not store exactly one big-endian pair");
     end
   endtask
+`ifdef SMALL_CACHE
+  task check_cache_clear;
+    input software;
+    integer before_requests, timeout;
+    reg saw_init;
+    begin
+      wide_read('he80,1); wide_read('he80,1);
+      // Change backing RAM without updating the cache. A successful clear
+      // must discard both the resident tag and its fast prediction.
+      memory['h740]=memory['h740]^16'h5aa5;
+      saw_init=0;
+      if(software) cpu_cache_ctrl[3]=1;
+      else cache_clear=1;
+      repeat(4) tick;
+      if(dut.cpu_sm_state==0) saw_init=1;
+      cpu_cache_ctrl[3]=0; cache_clear=0;
+      begin: await_clear
+        for(timeout=0;timeout<350;timeout=timeout+1) begin
+          tick;
+          if(dut.cpu_sm_state==0) saw_init=1;
+          if(saw_init && dut.cpu_sm_state==1) disable await_clear;
+        end
+        $fatal(1,"Cache clear did not complete: software=%b",software);
+      end
+      if(dut.cacheline_valid_i!==0 || dut.cacheline_ready_i!==0 ||
+         dut.cacheline_valid_d!==0 || dut.cacheline_ready_d!==0)
+        $fatal(1,"Cache clear retained a fast prediction");
+      before_requests=requests;
+      wide_read('he80,1);
+      if(requests!=before_requests+1)
+        $fatal(1,"Cache clear retained a resident tag");
+    end
+  endtask
+`endif
 `endif
   initial begin
     for(index=0;index<8192;index=index+1) memory[index]=(index*31)^16'habcd;
     idle(3); rst=0; idle(280);
+`ifdef SMALL_CACHE
+    if (!DATA_CACHE) begin: uncached_data
+      integer before_requests;
+      reg [23:0] saved_i;
+      reg saved_way;
+      sdr_read_pre=1;
+      before_requests=requests;
+      wide_read('hc00,0); wide_read('hc00,0);
+      if(requests!=before_requests+2)
+        $fatal(1,"Disabled D-cache served a paired read");
+      before_requests=requests;
+      wide_read('he00,1); wide_read('he00,1);
+      if(requests!=before_requests+1 || dut.cacheline_valid_i!==1)
+        $fatal(1,"Disabling D-cache broke instruction caching");
+      saved_i=dut.cacheline_adr_i; saved_way=dut.cacheline_way_i;
+      before_requests=requests;
+      wide_read('hc04,0); wide_read('hc04,0);
+      start_read('hc08,0); finish_read('hc08);
+      direct_handoff=1;
+      start_read('hc08,0); finish_read('hc08);
+      direct_handoff=0;
+      if(requests!=before_requests+4 || dut.cacheline_valid_d!==0)
+        $fatal(1,"Disabled D-cache served or allocated a data read");
+      if(dut.cacheline_valid_i!==1 || dut.cacheline_adr_i!==saved_i ||
+         dut.cacheline_way_i!==saved_way)
+        $fatal(1,"Uncached data reads discarded instruction prediction");
+      // TG68K advances its address when consuming ACK. Present the instruction
+      // address before FILLW observes low CS, without an idle gap at the old D
+      // address. That gap would incorrectly overwrite the parked I pointer.
+      before_requests=requests;
+      predicted_read(saved_i*4,1,1,1);
+      predicted_read('he08,1,1,1);
+      if(requests!=before_requests)
+        $fatal(1,"Fast instruction return unnecessarily fetched SDRAM");
+      // A paired uncached read must collect its second beat before the same
+      // immediate instruction handoff. It must still leave I prediction ready.
+      saved_i=dut.cacheline_adr_i;
+      direct_handoff=1;
+      wide_read('hc0c,0);
+      direct_handoff=0;
+      if(requests!=before_requests+1)
+        $fatal(1,"Paired uncached handoff did not fetch exactly one burst");
+      predicted_read(saved_i*4,1,1,1);
+      if(requests!=before_requests+1)
+        $fatal(1,"Instruction return after paired data read fetched SDRAM");
+      wide_write('he00,32'h1234abcd);
+      wide_read('he00,1); wide_read('he00,0);
+      legacy_write('he02,3,2);
+      check_cache_clear(0); check_cache_clear(1);
+      $display("PASS D-cache disabled: paired/narrow bypass, I prediction preservation and fast ACK, write-through, external/software clear");
+      $finish;
+    end
+`endif
     start_read('h100,0); expect_blocked(12); allow_launch; finish_read('h100);
     // A main-cache or line-buffer hit must not depend on sdr_read_pre.
     start_read('h100,0); finish_read('h100);
@@ -271,6 +409,69 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
     wide_read('h70c,1);
     wide_read('h700,1);
     wide_read('h700,1);
+    // req_enable remains high across a peripheral access. The cache must
+    // restore both predictions rather than following the peripheral address.
+    begin: peripheral_restore
+      reg [23:0] saved_i, saved_d;
+      integer word_i, word_d;
+      wide_read('hd00,0); wide_read('hd00,0);
+      wide_read('he00,1); wide_read('he00,1);
+      saved_i=dut.cacheline_adr_i; saved_d=dut.cacheline_adr_d;
+      word_i=saved_i*2; word_d=saved_d*2;
+      cpu_cs=0; cpu_we=0; cpu_ir=0; cpu_dr=1;
+      cpu_adr='hf04; peripheral_req=1;
+      repeat(2) begin
+        repeat(4) begin
+          tick;
+          if(cpu_ack!==0 || sdr_read_req!==0)
+            $fatal(1,"Peripheral cycle caused a cache response/request");
+        end
+        if(dut.cacheline_adr_i!==saved_i || dut.cacheline_adr_d!==saved_d ||
+           (dut.cacheline_way_i ? dut.idram1_cpu_dat_r : dut.idram0_cpu_dat_r)!==
+              {memory[word_i+1],memory[word_i]} ||
+           (dut.cacheline_way_d ? dut.ddram1_cpu_dat_r : dut.ddram0_cpu_dat_r)!==
+              {memory[word_d+1],memory[word_d]})
+          $fatal(1,"Peripheral cycle did not restore predicted BRAM data");
+        cpu_adr='hf08;
+      end
+      peripheral_req=0; cpu_dr=0;
+      predicted_read(word_i*2,1,1,1);
+      predicted_read(word_d*2,0,1,1);
+    end
+    // Even companions, odd-word advances, paired advances and within-line
+    // wrap must all acknowledge on the first IDLE edge after address setup.
+    wide_read('hd80,0); wide_read('hd90,0);
+    predicted_read('hd80,0,0,0);
+    predicted_read('hd82,0,0,1);
+    predicted_read('hd84,0,0,1);
+    predicted_read('hd86,0,0,1);
+    predicted_read('hd88,0,1,1);
+    predicted_read('hd8c,0,1,1);
+    predicted_read('hd80,0,1,1); // final pair wrapped to the first pair
+    predicted_read('hd8c,0,1,0); // a wrong prediction uses the normal lookup
+    predicted_read('hd90,0,1,0); // wrapping must not alias the next line
+    // Independent I/D predictions survive accesses through the other cache.
+    wide_read('hf00,1); wide_read('hf80,0);
+    predicted_read('hf00,1,1,0);
+    predicted_read('hf80,0,1,0);
+    predicted_read('hf04,1,1,1);
+    predicted_read('hf84,0,1,1);
+    predicted_read('hf08,1,1,1);
+    predicted_read('hf88,0,1,1);
+    // Clearing a prediction must prevent a later fast hit until lookup.
+    predicted_read('hf8c,0,1,1);
+    cacheline_clr=1;
+    @(posedge clk); #2;
+    if(dut.cacheline_valid_d!==0 || dut.cacheline_valid_i!==0)
+      $fatal(1,"Clear did not invalidate predictions");
+    cacheline_clr=0;
+    predicted_read('hf80,0,1,0);
+    // A conflicting tag fills the other way; its predictions must use that way.
+    wide_read('h1f00,1); wide_read('h1f80,0);
+    predicted_read('h1f00,1,1,0);
+    predicted_read('h1f80,0,1,0);
+    predicted_read('h1f04,1,1,1);
+    predicted_read('h1f84,0,1,1);
     // Same-index conflicting tags exercise both ways and replacement.
     wide_read('h1600,0); wide_read('h600,0); wide_read('h2600,0);
     wide_read('h1600,0); wide_read('h600,0);
@@ -319,9 +520,11 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
     end
     if(cpu_ack!==0) $fatal(1,"Pair acknowledged before second beat");
     rst=1; tick;
-    if(cpu_ack!==0 || dut.cpu_pair!==0 || dut.read_pair_pending!==0)
-      $fatal(1,"Reset retained incomplete pair/ACK");
+    if(cpu_ack!==0 || dut.cpu_sm_state!==0 || dut.cpu_sm_iram0_we!==0 ||
+       dut.cpu_sm_iram1_we!==0 || dut.cpu_sm_dram0_we!==0 || dut.cpu_sm_dram1_we!==0)
+      $fatal(1,"Reset retained an ACK or active RAM write");
     cpu_cs=0; rst=0; idle(280); cpu_long_cand=0;
+    start_read('hb02,0); finish_read('hb02);
     wide_read('hb00,0);
 `endif
     // Deposit unexpected states to exercise the fallback transitions.
@@ -343,9 +546,14 @@ module cpu_cache_fsm_tb #(parameter LEGACY_WRITE_COMBINE=0);
     if(dut.cpu_cacheline_d[0]!==line_before_reset) $fatal(1,"Line RAM changed during reset");
     if(dut.cpu_cacheline_d_dirty!==1) $fatal(1,"Reset did not invalidate data line");
 `else
-    if(dut.last_pair_valid_d!==0) $fatal(1,"Reset did not invalidate last pair");
+    if(dut.cacheline_valid_d!==0 || dut.cacheline_valid_i!==0)
+      $fatal(1,"Reset did not invalidate BRAM fast hits");
 `endif
-    $display("PASS FSM: launch gating, I/D narrow and paired accesses, write-through, inhibited reads, reset");
+`ifdef SMALL_CACHE
+    cpu_cs=0; rst=0; idle(280);
+    check_cache_clear(0); check_cache_clear(1);
+`endif
+    $display("PASS FSM: first-cycle fast ACKs, launch gating, I/D narrow and paired accesses, write-through, inhibited reads, reset and clear");
     $finish;
   end
   initial begin #100000; $fatal(1,"Global timeout"); end

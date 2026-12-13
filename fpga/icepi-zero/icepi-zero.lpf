@@ -307,6 +307,7 @@ BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/beamcon0*";
 BLOCK PATH TO CELL "audio_sync/*sync*";
 BLOCK PATH TO CELL "clock_control/reset_sync*";
 BLOCK PATH TO CELL "hdmi_inst/true_hdmi_output.packet_picker_inst/audio_sample_word_buffer*";
+BLOCK PATH TO CELL "hdmi_inst/rtg_mode_sync[0]";
 BLOCK PATH TO CELL "hdmi_inst/serializer/reset_x5_sync*";
 
 BLOCK PATH TO CELL "virtual_top/gen_rtg.rtg_resetn_sync*";
@@ -325,6 +326,19 @@ BLOCK PATH TO CELL "virtual_top/clk28_rstn_sync*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/interlace_out*" TO CELL "hdmi_inst/*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/displaypal_out*" TO CELL "hdmi_inst/*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/long_frame_r*" TO CELL "hdmi_inst/*";
+
+# Owner changes with fetches drained. The next SDRAM ACK is at least four
+# clocks after allocation. Keep the live request and SDRAM address paths at 1X.
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/owner" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/owner" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
+
+# The same owner selects the row inputs and the address register to update.
+# Keep same-bank paths at 1X and allow 2X only between opposite banks.
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_left_bottom[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_base_bottom[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_left_top[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_base_top[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
+
 
 BLOCK RESETPATHS ;
 BLOCK ASYNCPATHS ;
@@ -363,15 +377,21 @@ MULTICYCLE FROM CELL "virtual_top/tg68k/addr[*]" TO CELL "virtual_top/minimig/CP
 MULTICYCLE FROM CELL "virtual_top/tg68k/addr[*]" TO CELL "virtual_top/sdram/*" 4X ;
 MULTICYCLE FROM CELL "virtual_top/tg68k/addr[*]" TO CELL "virtual_top/sdram/cache/*" 2X ;
 
+# Overclock can use the first registered RAM, RTG and Akiko selects.
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/ram_req" 1X ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/sel_rtg_d" 1X ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/sel_akiko_d" 1X ;
+
 MULTICYCLE FROM CELL "virtual_top/tg68k/ram_req*" TO CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" 3X ;
 
 MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/gen_rtg.rtg/*" 2X ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO ASIC "virtual_top/gen_rtg.rtg/clut_clut_0_0" PIN "*" CLKNET "clk_sys" 2X ;
 MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/u_akiko/*" 2X ;
 
-
-
-
-
+MULTICYCLE FROM ASIC "virtual_top/sdram/cache/itram/dpram_256x32_0_0_1" PIN "*" TO CELL "*" 2X ;
+MULTICYCLE FROM ASIC "virtual_top/sdram/cache/itram/dpram_256x32_0_1_0" PIN "*" TO CELL "*" 2X ;
+MULTICYCLE FROM ASIC "virtual_top/sdram/cache/dtram/dpram_256x32_0_0_1" PIN "*" TO CELL "*" 2X ;
+MULTICYCLE FROM ASIC "virtual_top/sdram/cache/dtram/dpram_256x32_0_1_0" PIN "*" TO CELL "*" 2X ;
 
 MULTICYCLE FROM CELL "hdmi_inst/tmds_gen*.tmds_channel/*" TO CELL "hdmi_inst/serializer/g_ser*.shift*" 2X ;
 BLOCK PATH TO CELL "hdmi_inst/serializer/pixel_toggle_sync[0]" ;
@@ -478,3 +498,9 @@ BLOCK PATH TO CELL "flash_reader/reset_sync[0]";
 
 # Bundled return data must settle within two system-clock cycles.
 MAXDELAY FROM CELL "flash_reader/held_data*" TO CELL "flash_reader/dout*" 17.0 NS;
+
+# Limit routing delay from RTG ACK through the shared TG68K clock enable.
+# Recheck the two synthesized enable net names in TRACE after RTL changes.
+MAXDELAY NET "virtual_top/tg68k/rtg_reg_ack_d" 1.000 NS ;
+MAXDELAY NET "virtual_top/tg68k/un28_clkena" 2.500 NS ;
+MAXDELAY NET "virtual_top/tg68k/pf68K_Kernel_inst/un3_clkena_in" 2.000 NS ;

@@ -41,7 +41,7 @@ ldf = next((ROOT / 'fpga' / args.board).glob('*.ldf'))
 hdl = []
 skip = {'minimig_icepi-zero_top.sv', 'minimig_virtual_top.v', 'mistle_companion.sv',
     'mistle_native_osd.v', 'sysctrl.v', 'mcu_spi.v', 'hid.v', 'mistle_osd.sv',
-    'bitplane_ram.v', 'sprite_ram.v', 'dpram_be_1024x32.v', 'spram_be_512x32.v',
+    'bitplane_ram.v', 'sprite_ram.v', 'dpram_256x32.v', 'dpram_be_1024x32.v', 'spram_be_512x32.v',
     'denise_colortable_ram_mf.v', 'sector_dpram.v', 'paula_floppy_dma_buf.v',
     'flash_dspi.v', 'flash_dspi_reader.sv', 'flash_boot.sv'}
 for item in ET.parse(ldf).findall('.//Source'):

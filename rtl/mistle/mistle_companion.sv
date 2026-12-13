@@ -126,7 +126,7 @@ module mistle_companion (
   wire [7:0] joy0, joy1;
   assign joystick0 = joy0;
   assign joystick1 = joy1;
-  hid input_events (
+  mistle_hid input_events (
       .clk(clk),
       .reset(reset),
       .data_in_strobe(hid_strobe),

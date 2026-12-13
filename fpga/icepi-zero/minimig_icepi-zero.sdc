@@ -67,6 +67,9 @@ set_multicycle_path -from [get_cells {virtual_top.tg68k.ram_req*}] -to [get_cell
 set_multicycle_path -from [get_cells -regexp {virtual_top\.tg68k\..*}] -to [get_cells {virtual_top.gen_rtg.rtg.*}] 3
 set_multicycle_path -from [get_cells -regexp {virtual_top\.tg68k\..*}] -to [get_cells {virtual_top.tg68k.u_akiko.*}] 3
 
+set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.itram\..*}] 2
+set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.dtram\..*}] 2
+
 set_false_path -to [get_ports {led[*]}]
 
 set_false_path -from [get_cells {spi_alt*}]
@@ -82,6 +85,7 @@ set_false_path -from [get_cells {virtual_top.minimig.AGNUS1.bc1.beamcon0*}]
 set_false_path -to [get_cells {audio_sync.*sync*}]
 set_false_path -to [get_cells {clock_control.reset_sync*}]
 set_false_path -to [get_cells {hdmi_inst.true_hdmi_output.packet_picker_inst.audio_sample_word_buffer*}]
+set_false_path -to [get_cells {hdmi_inst.rtg_mode_sync[0]}]
 set_false_path -to [get_cells {hdmi_inst.serializer.reset_x5_sync*}]
 
 set_false_path -to [get_cells {virtual_top.gen_rtg.rtg_resetn_sync*}]

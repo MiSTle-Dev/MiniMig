@@ -4,3 +4,6 @@
 [submodule "rtl/usb_hid_host"]
 	path = rtl/usb_hid_host
 	url = https://github.com/m1nl/usb_hid_host.git
+[submodule "rtl/fpga-toccata"]
+	path = rtl/fpga-toccata
+	url = https://github.com/m1nl/fpga-toccata.git

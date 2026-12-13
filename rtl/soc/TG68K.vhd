@@ -184,6 +184,10 @@ signal sel_host_d       : std_logic;
 signal sel_audio        : std_logic;
 signal sel_gayle_ide    : std_logic;
 
+signal rd_ram           : std_logic;
+signal rd_akiko         : std_logic;
+signal rd_other         : std_logic;
+
 signal cpu_mode         : std_logic_vector(1 downto 0);
 signal cpu_internal     : std_logic;
 signal cpu_fetch        : std_logic;
@@ -274,8 +278,27 @@ end generate;
 
 --
 
-process(clk) begin
+process(clk)
+	variable ram_selected   : boolean;
+	variable akiko_selected : boolean;
+begin
 	if rising_edge(clk) then
+		-- Resolve read priority at the same edge as the bus request selects.
+		ram_selected := clkena /= '1' and
+			(sel_ram and not sel_nmi_vector and not cpu_internal) = '1';
+		akiko_selected := clkena /= '1' and (sel_akiko and not cpu_internal and not cpu_fetch) = '1';
+
+		rd_ram <= '0';
+		rd_akiko <= '0';
+		rd_other <= '0';
+		if ram_selected then
+			rd_ram <= '1';
+		elsif akiko_selected then
+			rd_akiko <= '1';
+		else
+			rd_other <= '1';
+		end if;
+
 		if (clkena='1') then
 			sel_akiko_d <= '0';
 			sel_rtg_d <= '0';
@@ -291,7 +314,9 @@ process(clk) begin
 			sel_akiko_d <= sel_akiko and not cpu_internal;
 			sel_rtg_d <= sel_rtg and not cpu_internal;
 			sel_host_d <= sel_host and not cpu_internal;
-			sel_undecoded_d <= sel_32 and not sel_ram;
+			-- Complete fetches into MMIO as unmapped reads (FFFF).
+			sel_undecoded_d <= (sel_32 and not sel_ram) or
+				(cpu_fetch and (sel_akiko or sel_rtg));
 
 			ram_req <= sel_ram and not sel_nmi_vector and not cpu_internal;
 			chipset_req <= (not sel_ram or sel_nmi_vector) and not cpu_internal and not sel_gayle_ide and not sel_akiko and not sel_rtg and not sel_host and not sel_32;
@@ -302,7 +327,9 @@ process(clk) begin
 	end if;
 end process;
 
-datatg68 <= fromram when ram_req='1' else akiko_q when sel_akiko_d='1' else datatg68_c;
+datatg68 <= (fromram and (15 downto 0 => rd_ram)) or
+	(akiko_q and (15 downto 0 => rd_akiko)) or
+	(datatg68_c and (15 downto 0 => rd_other));
 toram <= w_datatg68;
 
 ram_long_cand <= long_cand;
@@ -544,11 +571,12 @@ port map
 	q => akiko_q
 );
 
-akiko_req <= sel_akiko_d and req_enable;
+-- A stale peripheral select must not issue a request on a fetch.
+akiko_req <= sel_akiko_d and req_enable and not cpu_fetch;
 akiko_wr <= cpu_write;
 akiko_d <= w_datatg68;
 
-rtg_reg_req <= sel_rtg_d and req_enable;
+rtg_reg_req <= sel_rtg_d and req_enable and not cpu_fetch;
 rtg_reg_wr <= cpu_write;
 rtg_reg_addr <= cpuaddr(10 downto 0);
 rtg_reg_d <= w_datatg68;

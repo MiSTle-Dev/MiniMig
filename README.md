@@ -5,13 +5,15 @@ Only IcePi Zero (LFE5U-25F) and IcePi Zero XL (LFE5U-45F) are included.
 
 The stable TG68K, chipset, Amber, SDRAM/cache, RTG, C2P and HDMI/audio paths are retained. The board top is SystemVerilog.
 EightThirtyTwo, cfide, controller firmware, VGA/dithering, jcapture/JTAG debug, I2S and drive-sound outputs are removed.
-Extra audio and other features disabled in the original IcePi top remain disabled. Local USB is optional and joystick-only.
+The XL mixes Toccata and Paula audio into HDMI and uses the Amiga power LED to control the Paula low-pass filter.
+Zero sends Paula audio directly to HDMI. Local USB is joystick-only.
 
 ## Build
 
-Install Lattice Diamond 3.14, `diamondc`, `grc`, and Python 3. No firmware or submodule initialization is needed.
+Install Lattice Diamond 3.14, `diamondc`, `grc`, and Python 3. Initialize the TG68K, USB host and Toccata submodules before building.
 
 ```sh
+git submodule update --init --recursive
 make zero
 make xl
 ```
@@ -19,6 +21,10 @@ make xl
 Each build generates its compressed Companion menu from `config/amiga.xml`, then builds its own board project.
 Builds do not program the board. Bitstreams, resource reports and timing reports are in each board's
 `Minimig_IcePi-Zero*` implementation directory. A generated bitstream alone does not establish timing closure.
+
+To package both boards and the [RTG driver disk](#build-the-rtg-driver), run `./build.sh --version 0.1.0`.
+Use `./build.sh --copy-only --version 0.1.0` to reuse all three existing outputs. The version labels the
+bitstream filenames in `dist/`. MiSTle uses the separate Companion firmware and has no EightThirtyTwo boot ROM.
 
 ## FPGA Companion and media
 
@@ -98,18 +104,19 @@ CPU choices are 68000, 68010, 68EC020 and 68020. Turbo chip/Kickstart settings a
 overclock is effective only with both turbo settings enabled. Fast RAM retains the stable core's `Maximum`
 autoconfiguration behavior. See [configuration mappings](doc/CONFIGURATION.md).
 
-For optional local USB joysticks, set board-top parameter `USB_JOYSTICKS=1` and rebuild.
-Keyboard and mouse support are disabled in those hosts; Companion handles keyboard/mouse input.
+The local USB joystick host defaults to on for Zero XL and off for Zero. Override the board-top
+`USB_JOYSTICKS` parameter to change this. One 60 MHz host handles both ports. Companion handles keyboard and mouse input.
 Joystick input sources merge before the swap setting is applied.
 
 ## RTG video (Picasso96)
 
 Both IcePi Zero and Zero XL retain the IcePi MiniMig RTG implementation. RTG stores its framebuffer in Fast RAM
-and outputs a fixed **1024×768 HDMI raster at a 66 MHz pixel clock**. Native Amiga video is selected at boot;
+and selects **1024×768** or **1280×720** at runtime using bit 1 of `$B80110`. Both use the same 66 MHz pixel
+clock. The wide raster runs at 53.33 Hz. Native Amiga video is selected at boot;
 Picasso96 switches to RTG when an RTG screen is opened. Companion continues to provide the OSD in either mode.
 
 Select a **68020 CPU configuration** and enough Fast RAM for AmigaOS and the framebuffer. Use the matching
-`minimig.card` **1.15** driver included in this repository. It reserves 4 MiB by default and reduces the reservation
+`minimig.card` **1.17** driver included in this repository. It reserves 4 MiB by default and reduces the reservation
 if allocation fails. The monitor tooltype `VIDEOMEMORY=<n>` requests 1–7 MiB.
 
 ### Build the RTG driver
@@ -125,9 +132,8 @@ Requirements are GNU make 4.3+, bash, curl, 7z, Python 3, `xdftool` from amitool
 Missing Amiga NDK and P96 headers are downloaded into `amiga_sw/rtg/.deps` and reused; the assembler is not downloaded.
 
 The build produces `minimig.card`, its assembler listing, the read-only `rtgcheck` diagnostic, and
-`minimig-rtg.adf`, an 880 KiB OFS transfer disk named `MinimigRTG`. It also builds a separate 720p driver and ADF,
-but **use the regular 1024×768 files for these board builds**. A 720p driver alone cannot change the FPGA raster;
-720p gateware is not supplied here. Serial logging is disabled by default; `DEBUG=1` enables it.
+`minimig-rtg.adf`, an 880 KiB OFS transfer disk named `MinimigRTG`. Both profiles use this driver and ADF.
+Serial logging is disabled by default and can be enabled with `DEBUG=1`.
 
 ### Install and select an RTG screen
 
@@ -141,7 +147,7 @@ but **use the regular 1024×768 files for these board builds**. A 720p driver al
 
 3. Rename `DEVS:Monitors/PicassoIV` and `PicassoIV.info` to `Minimig` and `Minimig.info`.
 4. Open the Minimig monitor icon's Information window, set `BOARDTYPE=minimig`, and optionally add
-   `VIDEOMEMORY=<n>`.
+   `VIDEOMEMORY=<n>`. Add the `RTG720P` tooltype for 1280×720 or leave it out for 1024×768.
 5. Reboot, open **Picasso96Mode**, attach a setting to the Minimig board, create and test modes, then save.
    Select a tested Workbench mode in **Prefs:ScreenMode**.
 
@@ -150,26 +156,22 @@ Run `MinimigRTG:rtgcheck` to inspect board ID/status, available Fast RAM and dri
 
 ### Modes and limitations
 
-The driver chooses the largest independent horizontal and vertical pixel repetition factors that fit the raster,
-with black borders around the viewport. CLUT (8-bit), RGB565 and RGB555 formats are supported.
+The driver uses the largest equal horizontal and vertical repetition factors that fit, preserving the aspect ratio.
+CLUT (8-bit), RGB565 and RGB555 are supported. These limits apply before cropping.
 
-| Repetition factor | Maximum aligned source width | Maximum aligned source height |
-| --- | --- | --- |
-| 1× | 1024 | 768 |
-| 2× | 512 | 384 |
-| 3× | 336 | 256 |
+| Raster | 1× | 2× | 3× |
+| --- | --- | --- | --- |
+| Default | 1024×768 | 512×384 | 341×256 |
+| RTG720P | 1280×720 | 640×360 | 426×240 |
 
-Horizontal and vertical factors are independent: for example, 1024×384 uses 1×2 repetition, while 320×240 uses 3×3.
-Smaller modes down to **320×192** are supported. Horizontal 4× cannot fit that minimum width in the supplied raster.
-Visible dimensions and viewport boundaries use 16-pixel units. Nonaligned modes are cropped down while preserving
-bitmap stride; borders are centered to that alignment, with unmatched space on the right/bottom.
+Modes start at 16×16. The driver crops the right edge to a multiple of 16 source pixels and the bottom to
+16 lines (8 at 2×), preserving bitmap stride. A 640×360 mode fills the wide raster at 2×.
 
 Horizontal panning is unsupported. Dragged screens must share pixel format and repetition settings; split positions
 retain single-output-line precision. Rendering uses the CPU, with no hardware blitter or sprite acceleration.
 Applications control double buffering through P96. Vertical repetition rereads rows from SDRAM.
 
-The core and driver must match: driver 1.15 programs explicit stride and viewport registers, and older drivers are
-incompatible with this interface. Mode clock settings do not reprogram the physical HDMI timing.
+Use driver 1.17 for runtime raster selection. Mode clock settings do not reprogram the physical HDMI timing.
 See the [driver README](amiga_sw/rtg/README) for detailed behavior and version history.
 
 ## Tests and simulation
@@ -188,8 +190,8 @@ The simulator requires GHDL, Verilator, a C++ compiler and SDL2 development file
 Companion image model to the real stable TG68K, chipset and SDRAM path. It supports headless execution, an optional
 window, FST traces and PPM screenshots. Disk images are read-only by default. See [simulation](sim/README.md).
 
-The inherited focused CPU/cache and RTG/HDMI benches are retained. Some historical integration benches reference the
-removed host/VHDL top and need adaptation before use. Physical USB, Companion wiring and FPGA timing require hardware
+Run `python3 bench/cpu_cache_fsm/run.py` and `python3 bench/rtg_hdmi/run.py` for focused cache and video checks.
+Run `make -C amiga_sw/rtg test` to exercise both driver profiles and TG68K transfers. Physical USB, Companion wiring and FPGA timing require hardware
 validation; simulation does not model FPGA routing or HDMI electrical signaling.
 
 See [source provenance](doc/PROVENANCE.md) and [validation results](doc/VALIDATION.md).

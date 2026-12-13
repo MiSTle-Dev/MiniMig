@@ -6,7 +6,11 @@
 `include "minimig_defines.vh"
 
 module minimig_icepizero_top #(
+`ifdef MINIMIG_USB_JOYSTICKS
+    parameter USB_JOYSTICKS = 1
+`else
     parameter USB_JOYSTICKS = 0
+`endif
 ) (
     input clk,
     input usb_rx,
@@ -39,23 +43,9 @@ module minimig_icepizero_top #(
     inout [27:0] gpio,
     output [3:0] gpdi_dp
 );
-`ifdef MINIMIG_RTG_720P
+  // The PLL produces 200 MHz / 7. Both RTG rasters share the 66 MHz clock.
+  localparam AMIGA_CLK_28_HZ = 28_571_429;
   localparam RTG_PIXEL_HZ = 66000000;
-  localparam RTG_PIXELX5_HZ = 5 * RTG_PIXEL_HZ;
-
-  localparam RTG_FRAME_WIDTH = 1650;
-  localparam RTG_FRAME_HEIGHT = 750;
-  localparam RTG_SCREEN_WIDTH = 1280;
-  localparam RTG_SCREEN_HEIGHT = 720;
-  localparam RTG_HSYNC_PULSE_START = 110;
-  localparam RTG_HSYNC_PULSE_SIZE = 40;
-  localparam RTG_VSYNC_PULSE_START = 5;
-  localparam RTG_VSYNC_PULSE_SIZE = 5;
-  localparam [1:0] RTG_POLARITY_INVERT = 2'b00;
-  localparam RTG_CEA_MODE = 0;
-`else
-  localparam RTG_PIXEL_HZ = 66000000;
-  localparam RTG_PIXELX5_HZ = 5 * RTG_PIXEL_HZ;
 
   localparam RTG_FRAME_WIDTH = 1344;
   localparam RTG_FRAME_HEIGHT = 806;
@@ -67,7 +57,6 @@ module minimig_icepizero_top #(
   localparam RTG_VSYNC_PULSE_SIZE = 6;
   localparam [1:0] RTG_POLARITY_INVERT = 2'b11;
   localparam RTG_CEA_MODE = 0;
-`endif
 
   wire [15:0] audio_l;
   wire [15:0] audio_r;
@@ -83,6 +72,7 @@ module minimig_icepizero_top #(
   wire pll_locked;
   wire auxpll_locked;
   wire rtg_enable;
+  wire rtg_mode;
   wire rtg_active;
   wire [23:0] rtg_rgb;
   wire hdmi_frame_start;
@@ -301,6 +291,7 @@ module minimig_icepizero_top #(
   );
   minimig_virtual_top #(
       .hostonly(0),
+      .clk_28_hz(AMIGA_CLK_28_HZ),
       .havertg(1),
       .haveaudio(0),
       .havec2p(1),
@@ -351,6 +342,7 @@ module minimig_icepizero_top #(
       .CLK_USB_IN(clk_usb),
       .CLK_RTG_IN(clk_rtg),
       .RTG_ENABLE(rtg_enable),
+      .RTG_MODE(rtg_mode),
       .RTG_ACTIVE(rtg_active),
       .RTG_VIDEO_RESET(hdmi_reset),
       .RTG_RGB(rtg_rgb),
@@ -391,8 +383,8 @@ module minimig_icepizero_top #(
       .SDRAM_nCS(sdram_csn),
       .SDRAM_BA(sdram_ba),
       .SDRAM_CKE(sdram_cke),
-      .AUDIO_PAULA_L(audio_l),
-      .AUDIO_PAULA_R(audio_r),
+      .AUDIO_HDMI_L(audio_l),
+      .AUDIO_HDMI_R(audio_r),
       .AUDIO_TICK(audio_tick),
       .PS2_DAT_I(1'b1),
       .PS2_CLK_I(1'b1),
@@ -514,7 +506,7 @@ module minimig_icepizero_top #(
   end
   wire [23:0] rgb = rtg_active ? rtg_rgb_r : native_rgb_r;
   hdmi #(
-      .VIDEO_RATE(28571400),
+      .VIDEO_RATE(AMIGA_CLK_28_HZ),
       .RTG_VIDEO_RATE(RTG_PIXEL_HZ),
       .RTG_FRAME_WIDTH(RTG_FRAME_WIDTH),
       .RTG_FRAME_HEIGHT(RTG_FRAME_HEIGHT),
@@ -534,6 +526,7 @@ module minimig_icepizero_top #(
       .clk_pixel(clk_pixel),
       .reset(hdmi_reset),
       .rtg_en(rtg_active),
+      .rtg_mode(rtg_mode),
       .rtg_pixel_request(hdmi_rtg_pixel_request),
       .rtg_frame_request(hdmi_rtg_frame_request),
       .rtg_line_prepare(hdmi_rtg_line_prepare),

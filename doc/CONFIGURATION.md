@@ -25,7 +25,7 @@ with 11 address bits. The generator rejects compressed payloads exceeding that c
 | I | IDE | 0=disabled, 1=enabled; primary master and slave only |
 | J | Joystick swap | 0=off, 1=on |
 | A / M | Audio volume / mono mix | Volume 0–4 represents mute through 100%; mix 0=off, 1=on |
-| f | Paula audio filter | 0=auto, 1=off, 2=on |
+| f | Legacy audio filter setting | Ignored. Zero XL follows the Amiga power LED and Zero bypasses the filter. |
 | a | Autofire | 0=off, 1=fast, 2=medium, 3=slow |
 | H / N | Video offsets | Existing byte-value setting protocol; defaults 166 / 47 |
 

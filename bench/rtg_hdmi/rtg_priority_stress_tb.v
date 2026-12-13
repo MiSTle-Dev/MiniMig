@@ -43,12 +43,21 @@ module rtg_priority_stress_tb;
     reg [15:0] data=0; reg ack=0,fill=0;
     wire [7:0] r,g,b; wire pixel,de;
     rtg_video #(.PREPARE_DELAY(32)) dut (
-        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.rtg_enable(),.video_reset(video_reset),
+        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.rtg_enable(),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_wr(reg_wr),.reg_req(reg_req),.reg_d(reg_d),.reg_ack(),.reg_q(),
         .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_d(data),.fetch_ack(ack),.fetch_fill(fill),
         .red(r),.green(g),.blue(b)
     );
+    // Flags must change with the counters, including the final accepted row;
+    // a delayed zero test could issue an extra burst at a section boundary.
+    always @(posedge sys) begin
+        if(reset_n) begin
+            if(dut.top_has_work !== (dut.rows_remaining_top != 0) ||
+               dut.bottom_has_work !== (dut.rows_remaining_bottom != 0))
+                $fatal(1,"Row work flags do not match remaining rows");
+        end
+    end
     reg output_valid;
     always @(posedge vid)
         output_valid <= dut.valid_2 && ena && !video_reset &&

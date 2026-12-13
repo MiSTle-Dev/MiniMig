@@ -56,7 +56,7 @@
 // 2013-03-21 - translated & added a new more compatible uart core written by madeho@minimig.net
 
 
-module paula
+module paula #(parameter usepaulaaudiofilter = 1'b0)
 (
 	input clk7n_en,
 	input floppy_wrprot,
@@ -309,7 +309,7 @@ assign secdisp = 14'b0;
 assign floppy_fwr = |sdc_wr;
 assign floppy_frd = |sdc_rd;
 //instantiate audio controller
-paula_audio ad1
+paula_audio #(.usepaulaaudiofilter(usepaulaaudiofilter)) ad1
 (
 	.clk(clk),
   .clk7_en (clk7_en),

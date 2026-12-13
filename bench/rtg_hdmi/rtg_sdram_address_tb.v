@@ -46,7 +46,7 @@ module rtg_sdram_address_tb #(
     wire req,pri,extend_ok,ack,fill;
     wire [15:0] data;
     rtg_video rtg (
-        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
+        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_d(reg_d),.reg_req(reg_req),.reg_wr(reg_wr),.reg_ack(),.reg_q(),.irq(),
         .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_ack(ack),.fetch_fill(fill),.fetch_d(data),
@@ -55,14 +55,14 @@ module rtg_sdram_address_tb #(
     reg [4:0] div=0;
     always @(posedge sys) div<=div+1'b1;
     reg host_req=0;
-    reg [3:0] cpu_state=4'b0101;
+    reg [4:0] cpu_state=5'b00101;
     reg [24:0] cpu_addr=25'h400000; // physical bank 1, shared with RTG
     wire cpu_ack,host_ack,mem_ready;
     tri [15:0] dq;
     assign dq=16'd0;
     sdram_ctrl mem (
         .sysclk(sys),.clk7_en(&div[3:2]),.clk28_en(div[1:0]==0),
-        .reset_in(reset_n),.cache_rst(reset_n),.reset_out(mem_ready),
+        .reset_in(reset_n),.cache_rstn(reset_n),.reset_out(mem_ready),
         .cache_inhibit(1'b0),.cacheline_clr(1'b0),.cpu_cache_ctrl(4'd0),
         .sdaddr(),.sd_cs(),.ba(),.sd_we(),.sd_ras(),.sd_cas(),.dqm(),.sdata(dq),
         .hostWR(32'd0),.hostAddr(24'd0),.hostce(host_req),.hostwe(1'b0),
@@ -97,20 +97,20 @@ module rtg_sdram_address_tb #(
         end else if(host_gap!=0) host_gap=host_gap-1;
         else host_req=1;
         if(!cpu_state[2] && cpu_ack) begin
-            cpu_state=4'b0101;cpu_gap=TRAFFIC_GAP;cpu_count=cpu_count+1;cpu_wait=0;
+            cpu_state=5'b00101;cpu_gap=TRAFFIC_GAP;cpu_count=cpu_count+1;cpu_wait=0;
             cpu_addr=cpu_addr+25'd16;
         end else if(!cpu_state[2]) begin
             cpu_wait=cpu_wait+1;
             if(cpu_wait>max_cpu_wait) max_cpu_wait=cpu_wait;
             if(cpu_wait>8192) $fatal(1,"Amiga CPU starved by RTG");
         end else if(cpu_gap!=0) cpu_gap=cpu_gap-1;
-        else cpu_state=cpu_count[0]?4'b0011:4'b0010; // alternate reads and writes
+        else cpu_state=cpu_count[0]?5'b01011:5'b01010; // RAM request: alternate reads and writes
         if(mem.refresh_pending) begin
             refresh_wait=refresh_wait+1;
             if(refresh_wait>max_refresh_wait) max_refresh_wait=refresh_wait;
             if(refresh_wait>8192) $fatal(1,"SDRAM refresh starved by RTG");
         end else refresh_wait=0;
-        if(mem.slot1_type==0 && mem.sdram_state==1) refresh_count=refresh_count+1;
+        if(mem.slot1_type==0 && mem.sdram_state[1]) refresh_count=refresh_count+1;
         if(ack) burst_count=burst_count+1;
         if(rtg.keep_fill && fill && (rtg.owner?rtg.bottom_fifo.full:rtg.top_fifo.full))
             $fatal(1,"RTG FIFO overflow under contention");
@@ -135,9 +135,9 @@ module rtg_sdram_address_tb #(
             open_row[mem.ba]=mem.sdaddr;
         end else if(mem.sd_cmd==mem.CMD_READ || mem.sd_cmd==mem.CMD_WRITE) begin
             if(mem.sd_cmd==mem.CMD_READ &&
-               ((mem.sdram_state==5 && mem.slot1_type==mem.RTG) ||
-                (mem.sdram_state==13 && mem.slot2_type==mem.RTG))) begin
-                command_address=mem.sdram_state==5 ? mem.slot1_addr : mem.slot2_addr;
+               ((mem.sdram_state[5] && mem.slot1_type==mem.RTG) ||
+                (mem.sdram_state[13] && mem.slot2_type==mem.RTG))) begin
+                command_address=mem.sdram_state[5] ? mem.slot1_addr : mem.slot2_addr;
                 if(!bank_open[mem.ba] || open_row[mem.ba]!==command_address[22:10])
                     $fatal(1,"RTG read without correct open SDRAM row addr=%h bank=%d row=%h open=%b",command_address,mem.ba,open_row[mem.ba],bank_open[mem.ba]);
                 command_checks=command_checks+1;
@@ -177,8 +177,8 @@ module rtg_sdram_address_tb #(
             source_row=0;
         end else if(ack && rtg.keep_fill) begin
             expected_address=26'h800000+source_row*ROW_BURSTS*16+burst_column*16;
-            if((mem.sdram_state==4 ? mem.slot1_addr : mem.slot2_addr)!==expected_address)
-                $fatal(1,"wrong SDRAM accepted address got=%h expected=%h state=%d burst=%d vphase=%d config_sys_repeat=%h row_bursts=%d clut=%b addr=%h left=%d repeat=%d base=%h",mem.sdram_state==4 ? mem.slot1_addr : mem.slot2_addr,expected_address,rtg.state,burst_column,repeat_row_index,rtg.config_sys_repeat,rtg.row_bursts,rtg.config_sys_indexed,addr,rtg.row_left_top,rtg.repeat_top,rtg.row_base_top);
+            if((mem.sdram_state[4] ? mem.slot1_addr : mem.slot2_addr)!==expected_address)
+                $fatal(1,"wrong SDRAM accepted address got=%h expected=%h state=%d burst=%d vphase=%d config_sys_repeat=%h row_bursts=%d clut=%b addr=%h left=%d repeat=%d base=%h",mem.sdram_state[4] ? mem.slot1_addr : mem.slot2_addr,expected_address,rtg.state,burst_column,repeat_row_index,rtg.config_sys_repeat,rtg.row_bursts,rtg.config_sys_indexed,addr,rtg.row_left_top,rtg.repeat_top,rtg.row_base_top);
             address_checks=address_checks+1;
             if(burst_column==ROW_BURSTS-1) begin
                 burst_column=0;

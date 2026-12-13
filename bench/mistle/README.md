@@ -7,6 +7,8 @@ python3 bench/mistle/run.py storage
 python3 bench/mistle/run.py control kickstart
 ```
 
+- `board_options_tb.sv` checks both board defaults, USB ROM loading and joystick mapping, reset, HDMI audio saturation
+  and RTG raster selection through the board and virtual tops. It injects decoded button states and PCM samples.
 - `storage_tb.sv` connects the extracted/adapted sector controller to the production stable IDE and FIFO RTL. It checks
   both RDB geometries, exact image capacity, last-sector access and bounds rejection, CHS increment on the second drive,
   multiple-mode configuration/read/write, payload byte order, floppy/HDD ownership, media replacement/ejection,

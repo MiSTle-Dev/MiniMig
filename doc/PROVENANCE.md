@@ -7,6 +7,10 @@ The original repositories are not modified. No other board targets or EightThirt
 Unmodified stable RTL is copied byte for byte; adapted stable files retain their existing indentation and author notices.
 NanoMig-derived and newly authored text uses spaces with `ts=2 sw=2 tw=120 et`.
 
+The subsequent IcePi update follows `icepi-zero-minimig` from `b996a6c` through `79394bd` for Zero and Zero XL.
+The USB host at `f8f0b37` provides the optional local joystick interface. The Toccata core at `3e8d9a4` supplies
+XL audio. Both are Git submodules. The original import manifest above describes the earlier baseline.
+
 Imported NanoMig components are MCU SPI, system control, HID/keymap, native SD transport, sector RAM wrappers,
 the sector-based Paula floppy backend, u8g2 rendering, and the simulator's SD/Companion models. The SDRAM simulation model derives from the user-selected
 `snestang/src/verilator/sdr_chip_model.v`, extended for the stable controller's bursts.

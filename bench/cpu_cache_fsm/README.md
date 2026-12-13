@@ -1,85 +1,88 @@
-# Cache FSM migration checks
+# Cache FSM regressions
 
-Run `python3 bench/cpu_cache_fsm/run.py` with Icarus Verilog installed. The default runs `rtl/sdram/cpu_cache_small.v`, which passes with the current source. `--variant root` or `--variant all` selects the historical root-cache checks; these currently fail elaboration because the root cache interface/layout has changed. The same abstract SDRAM responder was originally used for both variants.
+Run from the repository root:
 
-The test covers a miss held while `sdr_read_pre` is low, a previous burst still active, request retention after the launch pulse until data arrives, instruction/data cache hits without a launch pulse, writes with `sdr_read_pre` low, consecutive inhibited misses while the previous burst drains, unexpected FSM states, and reset during a matching write.
+```sh
+python3 bench/cpu_cache_fsm/run.py
+bash bench/rtg_hdmi/run_cpu_mmio.sh
+python3 bench/sdram_write_queue/run.py
+```
 
-## Migration decisions
+The FSM runner uses the production `rtl/sdram/cpu_cache_small.v`, Icarus
+Verilog, and the inferred simulation RAMs. It runs all combinations of
+`data_cache=0/1` and `unaligned_write_combine=0/1`. Products go to temporary
+directories. Historical `--variant root` / `--variant all` runs target an
+obsolete interface and are not current regressions.
 
-- The root cache launches from `CPU_SM_READ` or `CPU_SM_SDWAI` only when `!sdr_read_ack && sdr_read_pre`, matching the small cache's read-launch qualification.
-- The small cache retries in `CPU_SM_READ`. The root uses `CPU_SM_SDWAI` because its READ state advances a four-word line copy and returns after four cycles; looping there would advance that machinery while waiting.
-- After launch, both variants hold the request in FILL1 until the first SDRAM word arrives. `sdr_read_pre` describes a launch opportunity, not guaranteed arbitration acceptance.
-- Unexpected CPU states fall back to INIT, and unexpected SDRAM states fall back to INIT0, following the small variant. All four two-bit SDRAM encodings are legal, so the directed SDRAM fallback check injects an unknown simulation value.
-- Root line-buffer write enables are suppressed during reset, restoring the original cache's hold behavior without adding a reset to LUTRAM contents.
-- The root retains its four-word line-copy schedule, full-line hits, and write-through machinery. The small variant's two-word last-pair buffering and different ACK scheduling are not appropriate replacements for those paths.
+## Timing and coverage
 
-## Review findings
+Predicted reads must ACK on the first eligible IDLE edge after address/type
+setup, and return the correct narrow word or aligned pair. Ordinary resident
+hits must ACK one cache clock later, through READ. These are cache-controller
+latencies, not complete TG68K bus-cycle lengths. The access-type decode is
+registered as in `sdram_ctrl.v`; `cpu_restore` is combinational.
 
-Both variants qualify main-cache READ hits with `cc_en` but do not exclude `cache_inhibit`. An inhibited read of an already cached address can still acknowledge from a main cache way. The test above exercises inhibited misses; it does not claim inhibited cached reads bypass the main cache. This inherited behavior remains outside the migration.
+The five-bit CPU state is `{longword, req_enable, ramcs_n, access_type[1:0]}`.
+Bit 3 is `req_enable`, which remains high during peripheral service. Restoration
+uses `req_enable && ramcs_n`. The CPU consumes ACK on a rising edge, then can
+present the following address immediately; completed requests are not held in
+WAIT for extra cycles. Both BRAM ports are always enabled.
 
-The small cache now uses the same registered ACK timing for writes and reads. Paired writes supply both words in one request; WAIT_LOWORD and WRITE_32BIT are only reachable when optional legacy combining is enabled. The root-cache observations below describe its historical protocol.
+With D-cache enabled, checks cover narrow and paired I/D reads, same-pair and
+next-pair predictions, wrap inside a 16-byte line, wrong predictions, alternating
+I/D accesses, both ways, peripheral restoration, prediction clear/reset, fill
+handshakes, inhibited misses, write-through, byte masks and legacy combining.
+`valid` records the saved line/way; `ready` qualifies the fast BRAM read.
 
-Combined long writes across a 16-byte line boundary have an inherited cache-update problem in the root. `sdram_ctrl.v` already disables combined long writes at the last word of a line.
+The production interface has active-low asynchronous `rstn` and a separate
+active-high `clr`. The bench drives `rstn` from its reset stimulus and tests
+external clear plus CACR software clear on warm instruction lines. Backing RAM
+is changed before each clear to verify that resident tags and predictions are
+discarded. Reset during an incomplete paired read checks ACK/write suppression;
+a subsequent narrow read checks that stale paired-read state cannot leak out.
 
-Controller elaboration and lint now use the production small cache at the default address width. The historical root cache retains its old interface and cannot be substituted into the updated controller. These tests use inferred simulation memories and an abstract responder; they do not validate SDRAM hardware timing or Diamond memory mapping.
+With D-cache disabled, the bench requires every repeated narrow/paired data
+read to fetch SDRAM, while instruction reads remain cached and their saved
+prediction survives data accesses. It also checks direct return to an instruction
+prediction, instruction fast reads and write-through with combining on/off.
 
-## TG68K paired SDRAM transfers
+## ACK handoff
 
-The supported board projects use `cpu_cache_small.v`. Its `cpu_long_cand`
-input replaces the old `cpu_32bit` write-combining hint. Aligned, full-word read/write candidates are always accepted, including
-instruction extensions. `cpu_ack` alone indicates completion; paired reads wait
-for both words. No pair-acceptance feedback port is required. The first word is `cpu_dat_w` / `cpu_dat_r_hi`;
-the second is `cpu_dat_w_lo` / `cpu_dat_r`. Narrow reads still use
-`cpu_dat_r`. SDRAM/cache entries retain their existing first-word-in-low-half
-layout; the cache translates the CPU's big-endian pair ordering.
+The disabled-D-cache case returns from an uncached data read at `0xC08` directly
+to saved instruction prediction `0xE04`. The next address is presented before
+FILLW observes low CS, as TG68K advances on ACK. The I pointer remains parked
+at the prediction throughout FILLW, and the first-cycle instruction read must
+return the correct pair without fetching SDRAM. Both narrow and paired uncached
+data handoffs are checked, with both combining settings.
 
-The test covers paired I/D misses, BRAM and last-pair hits, paired
-write-through hits/misses, line-end aligned pairs, inhibited pair reads and
-unaligned-candidate rejection and reset between paired read beats. A paired miss waits for the second SDRAM
-beat before acknowledging; the SDRAM burst protocol is unchanged.
+An earlier bench held the old data address for 20 idle clocks after releasing
+CS, then demanded a fast instruction return. That synthetic idle gap overwrote
+the parked I pointer and did not model the immediate TG68K handoff. It has been
+removed from this check. Real-TG68K traces show one address setup edge before
+request sampling in overclock mode and two in normal mode.
 
-`rtl/soc/TG68K.vhd` exposes `ram_long_cand`, `fromram_hi`
-and `toram_lo`; `minimig_virtual_top.v` connects them through `sdram_ctrl.v`.
-Only directly selected SDRAM memory can offer/accept pairs. Chipset bus
-transactions, NMI interception, RTG/Akiko/host registers, undecoded space
-retain their existing narrow protocol.
-Turbo chip/slow/Kickstart memory served directly by SDRAM can pair.
-The legacy `cpustate[3]`/`longword` remains available for chipset bus timing;
-the SDRAM controller only uses it for the optional legacy combining path.
+The inherited ordinary READ-hit conditions still do not exclude `cache_inhibit`;
+inhibited tests cover misses,
+not bypass of already resident addresses.
 
-Run `bash bench/rtg_hdmi/run_cpu_mmio.sh` to test the real synthesized
-TG68K wrapper/kernel with both an uncached pair-capable memory responder and the production
-small cache. The ROM checks aligned paired reads/writes, byte writes,
-unaligned longwords (including odd addresses) across cache-line boundaries,
-byte guards and RTG MMIO word ordering.
-The cached run requires accepted instruction-extension and data pairs.
-These tests do not establish board timing closure.
+## Real CPU and controller integration
 
-### Combined writes
+The real-TG68K runner builds the IcePi Zero CPU configuration once and runs nine
+ROM cases: one behavioral uncached responder plus cached normal/overclock runs
+with D-cache and legacy combining independently enabled/disabled. The ROM checks
+aligned paired reads/writes, byte writes, unaligned longwords, cache-line
+boundaries, narrow RTG MMIO ordering and accepted-read data against memory.
 
-`unaligned_write_combine=1` remains the cache default. It collects two narrow
-writes using the `cpu_longword` hint from `cpustate[3]`. A new-interface aligned
-pair always takes precedence. Reads never use the legacy hint. Combining remains
-disabled at the final halfword of a 16-byte line so SDRAM burst addressing cannot
-wrap to the wrong word.
+It also runs the permanent Doom-style Akiko/cache ROM in
+`bench/rtg_hdmi/rtg_cpu_akiko.asm`: sixteen overclock cases span eight instruction
+layouts and D-cache off/on. The bench checks accepted instruction/data reads
+against RAM, all 128 Akiko word reads and writes, and an Akiko ACK coinciding
+with a FILL2 exit when D-cache is enabled. The fill-exit pointer selection must
+honor `cpu_restore` without redirecting an active fill's pointer.
 
-Both paths fill the existing `sdr_adr` / `sdr_dat_w` / `sdr_dqm_w` buffer and use
-`CPU_SM_WRITE` to submit one SDRAM transaction and update resident I/D cache
-ways. A combined pair starting at +2 uses `CPU_SM_WB` to update the next cache
-entry. Its data and hit ways are retained from the first cache update. The
-collection states fill the buffer. Cache updates use `cpu_dat_l` / `cpu_bs_l`
-for the most recently accepted narrow word, while the first collected word stays
-in the buffer. Direct aligned pairs use the complete buffer. WRITE registers
-cache data and hit ways before the optional WB cycle, so later CPU input changes
-cannot alter the second cache update. Both touched last-pair buffers are invalidated.
+The controller regression checks write-queue merging/backpressure, arbitration,
+command spacing and production-cache read-after-write with the queue off/on.
+Its cache source stub accepts the production `data_cache` parameter.
 
-Collected writes take one extra cache-controller cycle to finish cache updates;
-CPU ACK timing and the direct aligned-pair path are preserved. A held CPU request
-must drop before another request is accepted. Last-pair read buffers remain
-unchanged otherwise.
-
-The FSM runner tests combining off and on, checking write counts, aligned and
-unaligned pairs, partial byte masks, line-boundary fallback and I/D cache updates.
-The real-CPU MMIO runner also checks both settings. The SDRAM controller uses the
-cache's default (combining enabled). These simulations do not establish FPGA
-resource counts or timing closure.
+These simulations do not establish FPGA timing closure, physical RAM removal,
+or general workload throughput. Those require the selected board build/reports.

@@ -1,5 +1,19 @@
 # Validation
 
+## IcePi update through `79394bd`
+
+`make test` exercises both board profiles, including the local USB joystick host enabled by default on XL only.
+Companion joystick input remains available on both. The board test injects decoded button states and checks
+the HDMI audio mixer and RTG mode wiring. Use `make -C amiga_sw/rtg test` for guest driver callbacks and
+`python3 bench/rtg_hdmi/run.py` for HDMI timing, raster changes and OSD alignment.
+
+The LPFs keep the TG68K kernel paths to `ram_req`, `sel_rtg_d` and `sel_akiko_d` at one cycle. This restored
+overclocked boot on the upstream IcePi Zero. For MiSTle, check these preferences score matching paths in TRACE
+and retest overclocked boot on both boards after routing. The simulation results do not verify physical timing,
+USB devices or HDMI output. The earlier routing results below predate this update.
+
+## Earlier baseline
+
 Local validation on 2026-10-23, with Icarus Verilog, GHDL, Verilator and Lattice Diamond 3.14.
 
 ## Functional checks
@@ -16,7 +30,7 @@ Local validation on 2026-10-23, with Icarus Verilog, GHDL, Verilator and Lattice
 | Companion input adapter | Pass: 10,528 events, 2,120 keyboard deliveries, signed movement/wheel, all arrival phases, bursts and reset |
 | RTG OSD | Pass: bitmap layout, scaling, enable, blank gaps and reset |
 | Retained HDMI/RTG FIFO/register/vblank/audio/checksum and clock-switch benches | Pass |
-| Optional local USB joystick elaboration | Pass with USB enabled; default remains disabled |
+| Optional local USB joystick elaboration | Pass with USB enabled; disabled by default in this baseline |
 
 `make test` runs the IDE and MiSTle/input regressions. Physical SD signaling is exercised by the migrated simulator;
 the storage unit bench uses a transactional sector transport. No copyrighted ROM or disk images are bundled.

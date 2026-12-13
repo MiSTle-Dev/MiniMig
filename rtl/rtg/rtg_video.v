@@ -15,6 +15,7 @@ module rtg_video #(
 
   input wire rtg_active,
   output reg rtg_enable,
+  output reg rtg_mode,
 
   input wire video_reset,
   input wire frame_start_toggle,
@@ -113,6 +114,7 @@ wire reg_write  = reg_access && reg_wr;
 wire irq_write = reg_write && reg_addr == 11'h10c;
 
 // $B80110: bit0 requests RTG instead of native video (read/write).
+//          bit1 selects 1280x720 instead of 1024x768 framing (write-only).
 // $B80112: first row of the secondary framebuffer; $7ff disables splitting.
 // $B80114: [1:0] horizontal, [3:2] vertical repetition, encoded factor minus one.
 // $B80116: explicit source stride in 16-byte bursts.
@@ -135,6 +137,7 @@ wire reg_resetn = resetn_sys && cpu_resetn;
 always @(posedge clk_sys or negedge reg_resetn) begin
   if (!reg_resetn) begin
     rtg_enable <= 0;
+    rtg_mode <= 0;
     split_line <= 11'h7ff;
     prescale <= 4'b0;
     stride <= 0;
@@ -146,7 +149,7 @@ always @(posedge clk_sys or negedge reg_resetn) begin
 
   end else if (reg_write) begin
     case (reg_addr)
-      11'h110: rtg_enable <= reg_d[0];
+      11'h110: {rtg_mode, rtg_enable} <= reg_d[1:0];
       11'h112: split_line <= reg_d[10:0];
       11'h114: prescale <= reg_d[3:0];
       11'h116: stride <= reg_d[11:0];
@@ -334,7 +337,7 @@ localparam DRAIN_TOP      = 7;
 localparam RUN_BOTTOM     = 8;
 
 reg [3:0] state;
-reg [5:0] quiet;
+reg [5:0] quiet; // Saturates at 32, so bit 5 alone marks the end of the quiet period.
 
 localparam PREPARE_COUNT_BITS = PREPARE_DELAY > 0 ? $clog2(PREPARE_DELAY + 1) : 1;
 
@@ -413,6 +416,22 @@ assign fetch_addr = {fetch_raw[25:24], fetch_raw[23] ^ (fetch_raw[22] | fetch_ra
 
 wire keep_fill = !fifo_reset && state != OFF && state != DRAIN && ena_sys && !vreset_sys;
 
+// Frame prefill thresholds are multiples of eight FIFO words.
+reg [6:0] prefill_used_top, prefill_used_bottom;
+
+always @(posedge clk_sys or negedge resetn_sys) begin
+  if (!resetn_sys) begin
+    prefill_used_top <= 0;
+    prefill_used_bottom <= 0;
+  end else if (!keep_fill || !cpu_resetn || vblank) begin
+    prefill_used_top <= 0;
+    prefill_used_bottom <= 0;
+  end else begin
+    prefill_used_top <= used_top[9:3];
+    prefill_used_bottom <= used_bottom[9:3];
+  end
+end
+
 always @(posedge clk_sys or negedge resetn_sys) begin
   if (!resetn_sys) begin
     state <= OFF;
@@ -486,10 +505,12 @@ always @(posedge clk_sys or negedge resetn_sys) begin
       end
 
       if (fetch_ack || fetch_fill) quiet <= 0;
-      else if (quiet != 32) quiet <= quiet + 1'b1;
+      else if (!quiet[5]) quiet <= quiet + 1'b1;
 
-      if (!frame_ready && (state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
-        used_top >= prefill_words && (!has_bottom || used_bottom >= prefill_words))
+      if (!frame_ready &&
+          (state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
+          prefill_used_top >= prefill_words[8:3] &&
+          (!has_bottom || prefill_used_bottom >= prefill_words[8:3]))
         frame_ready <= 1;
 
       case (state)
@@ -498,7 +519,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           quiet <= 0;
           prepare_count <= 0;
         end
-        DRAIN: if (prepare_count >= PREPARE_DELAY && quiet == 32 && !fetch_ack && !fetch_fill) begin
+        DRAIN: if (prepare_count >= PREPARE_DELAY && quiet[5] && !fetch_ack && !fetch_fill) begin
           fifo_reset <= 1;
           state <= RESET_FIFO;
         end
@@ -571,7 +592,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           state <= DRAIN_BOTTOM;
           quiet <= 0;
         end
-        DRAIN_BOTTOM: if (quiet == 32 && !fetch_ack && !fetch_fill) begin
+        DRAIN_BOTTOM: if (quiet[5] && !fetch_ack && !fetch_fill) begin
           owner <= 0;
           state <= RUN_TOP;
         end
@@ -579,7 +600,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           state <= DRAIN_TOP;
           quiet <= 0;
         end
-        DRAIN_TOP: if (quiet == 32 && !fetch_ack && !fetch_fill && has_bottom) begin
+        DRAIN_TOP: if (quiet[5] && !fetch_ack && !fetch_fill && has_bottom) begin
           owner <= 1;
           state <= RUN_BOTTOM;
         end

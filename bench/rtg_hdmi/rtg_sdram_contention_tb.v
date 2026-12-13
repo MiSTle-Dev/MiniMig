@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // Exercise the actual RTG producer, SDRAM arbiter and CPU cache together.
 // Data pins are zero: this checks arbitration/progress, not SDRAM electrical timing.
-module rtg_sdram_contention_tb;
+module rtg_sdram_contention_tb #(parameter CPU_WRITE_QUEUE=0);
     reg sys=0,vid=0;
     always #4.375 sys=~sys;
     always #7.575757 vid=~vid;
@@ -41,7 +41,7 @@ module rtg_sdram_contention_tb;
     wire req,pri,extend_ok,ack,fill;
     wire [15:0] data;
     rtg_video rtg (
-        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
+        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_d(reg_d),.reg_req(reg_req),.reg_wr(reg_wr),.reg_ack(),.reg_q(),.irq(),
         .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_ack(ack),.fetch_fill(fill),.fetch_d(data),
@@ -50,14 +50,14 @@ module rtg_sdram_contention_tb;
     reg [4:0] div=0;
     always @(posedge sys) div<=div+1'b1;
     reg host_req=0;
-    reg [3:0] cpu_state=4'b0101;
+    reg [4:0] cpu_state=5'b00101;
     reg [24:0] cpu_addr=25'h400000; // physical bank 1, shared with RTG
     wire cpu_ack,host_ack,mem_ready;
     tri [15:0] dq;
     assign dq=16'd0;
-    sdram_ctrl mem (
+    sdram_ctrl #(.cpu_write_queue(CPU_WRITE_QUEUE)) mem (
         .sysclk(sys),.clk7_en(&div[3:2]),.clk28_en(div[1:0]==0),
-        .reset_in(reset_n),.cache_rst(reset_n),.reset_out(mem_ready),
+        .reset_in(reset_n),.cache_rstn(reset_n),.reset_out(mem_ready),
         .cache_inhibit(1'b0),.cacheline_clr(1'b0),.cpu_cache_ctrl(4'd0),
         .sdaddr(),.sd_cs(),.ba(),.sd_we(),.sd_ras(),.sd_cas(),.dqm(),.sdata(dq),
         .hostWR(32'd0),.hostAddr(24'd0),.hostce(host_req),.hostwe(1'b0),
@@ -84,20 +84,20 @@ module rtg_sdram_contention_tb;
         end else if(host_gap!=0) host_gap=host_gap-1;
         else host_req=1;
         if(!cpu_state[2] && cpu_ack) begin
-            cpu_state=4'b0101;cpu_gap=32;cpu_count=cpu_count+1;cpu_wait=0;
+            cpu_state=5'b00101;cpu_gap=32;cpu_count=cpu_count+1;cpu_wait=0;
             cpu_addr=cpu_addr+25'd16;
         end else if(!cpu_state[2]) begin
             cpu_wait=cpu_wait+1;
             if(cpu_wait>max_cpu_wait) max_cpu_wait=cpu_wait;
             if(cpu_wait>8192) $fatal(1,"Amiga CPU starved by RTG");
         end else if(cpu_gap!=0) cpu_gap=cpu_gap-1;
-        else cpu_state=cpu_count[0]?4'b0011:4'b0010; // alternate reads and writes
+        else cpu_state=cpu_count[0]?5'b01011:5'b01010; // RAM request: alternate reads and writes
         if(mem.refresh_pending) begin
             refresh_wait=refresh_wait+1;
             if(refresh_wait>max_refresh_wait) max_refresh_wait=refresh_wait;
             if(refresh_wait>8192) $fatal(1,"SDRAM refresh starved by RTG");
         end else refresh_wait=0;
-        if(mem.slot1_type==0 && mem.sdram_state==1) refresh_count=refresh_count+1;
+        if(mem.slot1_type==0 && mem.sdram_state[1]) refresh_count=refresh_count+1;
         if(ack) burst_count=burst_count+1;
         if(rtg.keep_fill && fill && (rtg.owner?rtg.bottom_fifo.full:rtg.top_fifo.full))
             $fatal(1,"RTG FIFO overflow under contention");

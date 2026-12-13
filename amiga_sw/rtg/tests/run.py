@@ -30,21 +30,35 @@ def main():
         run_rom(binary, folder, cpu, cached=True)
         print('Testing optional legacy narrow-write combining', flush=True)
         run_rom(binary, folder, cpu, cached=True, legacy_write_combine=True)
+        for legacy in (False, True):
+            print('Testing TG68K overclock with legacy combining ' +
+                  ('enabled' if legacy else 'disabled'), flush=True)
+            run_rom(binary, folder, cpu, cached=True,
+                    legacy_write_combine=legacy, overclock=True)
+        for overclock in (False, True):
+            for legacy in (False, True):
+                print('Testing TG68K with D-cache disabled, overclock=' + str(overclock) +
+                      ', legacy combining=' + str(legacy), flush=True)
+                run_rom(binary, folder, cpu, cached=True, data_cache=False,
+                        legacy_write_combine=legacy, overclock=overclock)
+        for pad in range(8):
+            binary = assemble_rom(BENCH / 'rtg_cpu_akiko.asm', folder, args.vasm,
+                                  extra_args=(f'-DAKIKO_PAD={pad}',))
+            for data_cache in (True, False):
+                print(f'Testing TG68K Akiko/cache loop pad={pad}, '
+                      f'D-cache={data_cache}, overclock=True', flush=True)
+                run_rom(binary, folder, cpu, cached=True, data_cache=data_cache,
+                        overclock=True, akiko=True)
         if args.mmio_only:
             return
-        for profile in ('1024x768', '1280x720'):
-            if args.profile not in ('all', profile):
-                continue
-            print('Testing driver profile ' + profile, flush=True)
-            command = [sys.executable, str(Path(__file__).with_name('test_driver_fallback.py')),
-                       '--cpu-netlist', str(cpu), '--vasm', args.vasm]
-            if profile == '1280x720':
-                command.append('--rtg-720p')
-            for option in ('inc_asm', 'p96_private', 'p96_public'):
-                value = getattr(args, option)
-                if value is not None:
-                    command += ['--' + option.replace('_', '-'), str(value.resolve())]
-            run(*command)
+        print('Testing driver raster selection and repetition', flush=True)
+        command = [sys.executable, str(Path(__file__).with_name('test_driver_fallback.py')),
+                   '--cpu-netlist', str(cpu), '--vasm', args.vasm, '--profile', args.profile]
+        for option in ('inc_asm', 'p96_private', 'p96_public'):
+            value = getattr(args, option)
+            if value is not None:
+                command += ['--' + option.replace('_', '-'), str(value.resolve())]
+        run(*command)
     print('PASS: RTG simulated-core test suite', flush=True)
 
 

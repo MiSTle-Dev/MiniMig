@@ -39,7 +39,8 @@ module minimig_virtual_top #(
 	parameter havecart = 0,
 	parameter havevideofilter = 1,
 	parameter haveaga = 1,
-	parameter haveusbhid = 0
+	parameter haveusbhid = 0,
+	parameter integer clk_28_hz = 28_571_429
 ) (
 	input COMP_JOY_SWAP,
 	input COMP_KMS_LEVEL,
@@ -95,6 +96,7 @@ module minimig_virtual_top #(
 
 	// RTG control and RGB output
 	output wire           RTG_ENABLE,
+	output wire           RTG_MODE,
 	input wire            RTG_ACTIVE,
 	input wire            RTG_VIDEO_RESET,
 	output wire [23:0]    RTG_RGB,
@@ -153,6 +155,8 @@ module minimig_virtual_top #(
 	output wire [ 16-1:0] AUDIO_PAULA_L, // sigma-delta DAC output left
 	output wire [ 16-1:0] AUDIO_PAULA_R, // sigma-delta DAC output right
 	output wire           AUDIO_TICK,
+	output wire [15:0]    AUDIO_HDMI_L,
+	output wire [15:0]    AUDIO_HDMI_R,
 
 	// Keyboard / Mouse
 	input                 PS2_DAT_I,      // PS2 Keyboard Data
@@ -387,6 +391,7 @@ generate
 
 			.rtg_active(RTG_ACTIVE),
 			.rtg_enable(RTG_ENABLE),
+			.rtg_mode(RTG_MODE),
 			.video_reset(RTG_VIDEO_RESET),
 			.frame_start_toggle(HDMI_FRAME_START),
 			.vblank_start_toggle(HDMI_VBLANK_START),
@@ -411,6 +416,7 @@ generate
 
 	end else begin : gen_no_rtg
 		assign RTG_ENABLE = 1'b0;
+		assign RTG_MODE = 1'b0;
 
 		assign rtg_irq_28 = 1'b0;
 		assign rtg_reg_ack = 1'b0;
@@ -501,8 +507,6 @@ generate
 	end
 endgenerate
 
-wire clk_56;
-
 //// amiga clocks ////
 amiga_clk amiga_clk (
 	.rst          (1'b0             ), // async reset input
@@ -510,7 +514,7 @@ amiga_clk amiga_clk (
 	.clk_sdram    (clk_sdram        ), // output clock c0 (114.750000MHz, -146.25 deg)
 	.clk_114      (CLK_114          ), // output clock c1 (114.750000MHz)
 	.clk_28       (CLK_28           ), // output clock c2 ( 28.375160MHz)
-	.clk_56       (clk_56           ), // output clock c3
+	.clk_56       (                 ), // output clock c3
 	.clk_142      (CLK_142          ), // output clock c4 (141.8758MHz)
 	.clk7_en      (clk7_en          ), // output clock 7 enable (on 28MHz clock domain)
 	.clk7n_en     (clk7n_en         ), // 7MHz negedge output clock enable (on 28MHz clock domain)
@@ -774,10 +778,75 @@ assign _ram_oe=1'b1;
 assign _ram_we=1'b1;
 assign keyboard_done=1'b0;
 assign keyboard_unavailable=1'b1;
+assign AUDIO_HDMI_L = 16'd0;
+assign AUDIO_HDMI_R = 16'd0;
 `else
 
+`ifdef MINIMIG_PAULA_AUDIO_FILTER
+localparam usepaulaaudiofilter = 1'b1;
+`else
+localparam usepaulaaudiofilter = 1'b0;
+`endif
+
+`ifdef MINIMIG_TOCCATA_HDMI
+localparam usetoccata = 1'b1;
+`else
+localparam usetoccata = 1'b0;
+`endif
+
+wire [15:0] ldata_toc;
+wire [15:0] rdata_toc;
+
+// Sum the source-level PCM at unity gain and clamp it to the HDMI sample width.
+function [15:0] mix_pcm;
+	input signed [15:0] paula_sample;
+	input signed [15:0] toccata_sample;
+	reg signed [16:0] sum;
+	begin
+		sum = $signed({paula_sample[15], paula_sample}) +
+		      $signed({toccata_sample[15], toccata_sample});
+		if (sum > 17'sd32767)
+			mix_pcm = 16'h7fff;
+		else if (sum < -17'sd32768)
+			mix_pcm = 16'h8000;
+		else
+			mix_pcm = sum[15:0];
+	end
+endfunction
+
+generate
+	if (usetoccata) begin : gen_hdmi_mix
+		reg [15:0] left_pcm;
+		reg [15:0] right_pcm;
+
+		always @(posedge CLK_28) begin
+			if (!reset_out) begin
+				left_pcm <= 16'd0;
+				right_pcm <= 16'd0;
+			end else begin
+				left_pcm <= mix_pcm(AUDIO_PAULA_L, ldata_toc);
+				right_pcm <= mix_pcm(AUDIO_PAULA_R, rdata_toc);
+			end
+		end
+
+		assign AUDIO_HDMI_L = left_pcm;
+		assign AUDIO_HDMI_R = right_pcm;
+	end else begin : gen_hdmi_paula
+		assign AUDIO_HDMI_L = AUDIO_PAULA_L;
+		assign AUDIO_HDMI_R = AUDIO_PAULA_R;
+	end
+endgenerate
+
 // RTG is independent of Agnus; leave its timing shadow functionality disabled.
-minimig #(.usevideofilter(havevideofilter),.useaga(haveaga),.usertg(1'b0),.wide_hblank(0)) minimig
+minimig #(
+	.usevideofilter(havevideofilter),
+	.useaga(haveaga),
+	.usertg(1'b0),
+	.wide_hblank(0),
+	.usepaulaaudiofilter(usepaulaaudiofilter),
+	.usetoccata(usetoccata),
+	.toccata_clk_hz(clk_28_hz)
+) minimig
 (
 	.cfg_cpu(cfg_cpu),
 	.cfg_overclock(cfg_overclock),
@@ -896,6 +965,8 @@ minimig #(.usevideofilter(havevideofilter),.useaga(haveaga),.usertg(1'b0),.wide_
 	.rdata_mix    (AUDIO_MIX_R      ),  // right DAC data
 	.ldata_paula  (AUDIO_PAULA_L    ),  // left DAC data
 	.rdata_paula  (AUDIO_PAULA_R    ),  // right DAC data
+	.ldata_toc    (ldata_toc        ),
+	.rdata_toc    (rdata_toc        ),
 
 	.aux_left_2   (aud_left         ),  // Auxiliary audio channels
 	.aux_right_2  (aud_right        ),  // Auxiliary audio channels

@@ -16,7 +16,7 @@ module hdmi_rtg_tb;
     always @(negedge vid) hdmi_rgb <= {r,g,b};
     reg pal=1,lf=1,interlace=0;reg [1:0] screen=0;
     hdmi #(.DVI_OUTPUT(1),.AUDIO_BIT_WIDTH(16),.RTG_REQUEST_LEAD(2)) encoder (
-        .clk_pixel(vid),.clk_pixel_x5(vid),.reset(video_reset),.rtg_en(ena),
+        .clk_pixel(vid),.clk_pixel_x5(vid),.reset(video_reset),.rtg_en(ena), .rtg_mode(1'b0),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),
         .rtg_pixel_request(scan_pixel),.rtg_frame_request(scan_frame),.rtg_line_prepare(scan_line),
         .pal_mode(pal),.long_frame(lf),.interlace(interlace),.screen_mode(screen),
@@ -30,7 +30,7 @@ module hdmi_rtg_tb;
     wire [15:0] data; wire ack,fill;
     wire pixel,de;
     rtg_video dut (
-        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
+        .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_wr(reg_wr),.reg_req(reg_req),.reg_d(reg_d),.reg_ack(),.reg_q(),
         .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_d(data),.fetch_ack(ack),.fetch_fill(fill),
@@ -64,7 +64,7 @@ module hdmi_rtg_tb;
     always @(posedge sys) div<=div+1'b1;
     sdram_ctrl memory_controller (
         .sysclk(sys),.clk7_en(&div[3:2]),.clk28_en(div[1:0]==0),
-        .reset_in(reset_n),.cache_rst(reset_n),.reset_out(mem_ready),
+        .reset_in(reset_n),.cache_rstn(reset_n),.reset_out(mem_ready),
         .cache_inhibit(1'b0),.cacheline_clr(1'b0),.cpu_cache_ctrl(4'd0),
         .sdaddr(),.sd_cs(),.ba(),.sd_we(),.sd_ras(),.sd_cas(),.dqm(),.sdata(),
         .hostWR(32'd0),.hostAddr(24'd0),.hostce(1'b0),.hostwe(1'b0),
@@ -74,7 +74,7 @@ module hdmi_rtg_tb;
         .rtgAddr(addr),.rtgce(req),.rtgpri(pri),.rtg_extend_ok(extend_ok),.rtgack(ack),.rtgfill(fill),.rtgRd(),
         .audAddr(23'd0),.audce(1'b0),.audack(),.audfill(),.audRd(),
         .cpu_long_cand(1'b0),.cpuWR_lo(16'b0),.cpuRD_hi(),
-        .cpuAddr(25'd0),.cpustate(4'b0001),.cpuL(1'b1),.cpuU(1'b1),.cpuWR(16'd0),
+        .cpuAddr(25'd0),.cpustate(5'b00101),.cpuL(1'b1),.cpuU(1'b1),.cpuWR(16'd0),
         .cpuRD(),.enaWRreg(),.ena7RDreg(),.ena7WRreg(),.cpuena()
     );
     reg [25:0] pending [0:15];

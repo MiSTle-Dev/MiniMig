@@ -132,6 +132,9 @@ parameter KEY_PGDOWN  = 8'h6d;
 
 
 // local signals
+reg  [4-1:0] potcap;
+reg [8-1:0] cd32pad1_reg;
+reg [8-1:0] cd32pad2_reg;
 reg  [15:0] _sjoy1;       // synchronized joystick 1 signals
 reg  [15:0] _djoy1;       // synchronized joystick 1 signals
 reg  [15:0] _xjoy1;       // synchronized joystick 1 signals
@@ -221,7 +224,6 @@ assign joy2_pin5 = ~(potreg[13] & ~potreg[12]);
 assign joy1_pin5 = ~(potreg[9]  & ~potreg[8]);
 
 // potcap reg
-reg  [4-1:0] potcap;
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (reset)
@@ -259,7 +261,6 @@ end
 
 assign cd32pad1_reg_load = joy1_pin5;
 assign cd32pad1_reg_shift = _fire0_dat && !fire1_d;
-reg [8-1:0] cd32pad1_reg;
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (reset)
@@ -284,7 +285,6 @@ end
 
 assign cd32pad2_reg_load  = joy2_pin5;
 assign cd32pad2_reg_shift = _fire1_dat && !fire2_d;
-reg [8-1:0] cd32pad2_reg;
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (reset)
@@ -387,15 +387,24 @@ always @ (posedge clk) begin
   end
 end
 
+// Share each docking counter's increment/decrement adder. Increment retains
+// priority when both decoder conditions hold; the low-bit fallback is unchanged.
+wire dmouse0x_inc = ((!_djoy1[0] && _sjoy1[0] && _sjoy1[2]) || (_djoy1[0] && !_sjoy1[0] && !_sjoy1[2]) || (!_djoy1[2] && _sjoy1[2] && !_sjoy1[0]) || (_djoy1[2] && !_sjoy1[2] && _sjoy1[0]));
+wire dmouse0x_dec = ((!_djoy1[0] && _sjoy1[0] && !_sjoy1[2]) || (_djoy1[0] && !_sjoy1[0] && _sjoy1[2]) || (!_djoy1[2] && _sjoy1[2] && _sjoy1[0]) || (_djoy1[2] && !_sjoy1[2] && !_sjoy1[0]));
+wire dmouse0y_inc = ((!_djoy1[1] && _sjoy1[1] && _sjoy1[3]) || (_djoy1[1] && !_sjoy1[1] && !_sjoy1[3]) || (!_djoy1[3] && _sjoy1[3] && !_sjoy1[1]) || (_djoy1[3] && !_sjoy1[3] && _sjoy1[1]));
+wire dmouse0y_dec = ((!_djoy1[1] && _sjoy1[1] && !_sjoy1[3]) || (_djoy1[1] && !_sjoy1[1] && _sjoy1[3]) || (!_djoy1[3] && _sjoy1[3] && _sjoy1[1]) || (_djoy1[3] && !_sjoy1[3] && !_sjoy1[1]));
+wire dmouse1x_inc = ((!_dpin4 && _tpin4 && _tpin2) || (_dpin4 && !_tpin4 && !_tpin2) || (!_dpin2 && _tpin2 && !_tpin4) || (_dpin2 && !_tpin2 && _tpin4));
+wire dmouse1x_dec = ((!_dpin4 && _tpin4 && !_tpin2) || (_dpin4 && !_tpin4 && _tpin2) || (!_dpin2 && _tpin2 && _tpin4) || (_dpin2 && !_tpin2 && !_tpin4));
+wire dmouse1y_inc = ((!_dpin3 && _tpin3 && _tpin1) || (_dpin3 && !_tpin3 && !_tpin1) || (!_dpin1 && _tpin1 && !_tpin3) || (_dpin1 && !_tpin1 && _tpin3));
+wire dmouse1y_dec = ((!_dpin3 && _tpin3 && !_tpin1) || (_dpin3 && !_tpin3 && _tpin1) || (!_dpin1 && _tpin1 && _tpin3) || (_dpin1 && !_tpin1 && !_tpin3));
+
 // Port 1
 always @ (posedge clk) begin
   if (clk7_en) begin
     if (test_load)
       dmouse0dat[7:0] <= #1 8'h00;
-    else if ((!_djoy1[0] && _sjoy1[0] && _sjoy1[2]) || (_djoy1[0] && !_sjoy1[0] && !_sjoy1[2]) || (!_djoy1[2] && _sjoy1[2] && !_sjoy1[0]) || (_djoy1[2] && !_sjoy1[2] && _sjoy1[0]))
-      dmouse0dat[7:0] <= #1 dmouse0dat[7:0] + 1'd1;
-    else if ((!_djoy1[0] && _sjoy1[0] && !_sjoy1[2]) || (_djoy1[0] && !_sjoy1[0] && _sjoy1[2]) || (!_djoy1[2] && _sjoy1[2] && _sjoy1[0]) || (_djoy1[2] && !_sjoy1[2] && !_sjoy1[0]))
-      dmouse0dat[7:0] <= #1 dmouse0dat[7:0] - 1'd1;
+    else if (dmouse0x_inc || dmouse0x_dec)
+      dmouse0dat[7:0] <= #1 dmouse0dat[7:0] + {{7{!dmouse0x_inc}},1'b1};
     else
       dmouse0dat[1:0] <= #1 {!_djoy1[0], _djoy1[0] ^ _djoy1[2]};
   end
@@ -405,10 +414,8 @@ always @ (posedge clk) begin
   if (clk7_en) begin
     if (test_load)
       dmouse0dat[15:8] <= #1 8'h00;
-    else if ((!_djoy1[1] && _sjoy1[1] && _sjoy1[3]) || (_djoy1[1] && !_sjoy1[1] && !_sjoy1[3]) || (!_djoy1[3] && _sjoy1[3] && !_sjoy1[1]) || (_djoy1[3] && !_sjoy1[3] && _sjoy1[1]))
-      dmouse0dat[15:8] <= #1 dmouse0dat[15:8] + 1'd1;
-    else if ((!_djoy1[1] && _sjoy1[1] && !_sjoy1[3]) || (_djoy1[1] && !_sjoy1[1] && _sjoy1[3]) || (!_djoy1[3] && _sjoy1[3] && _sjoy1[1]) || (_djoy1[3] && !_sjoy1[3] && !_sjoy1[1]))
-      dmouse0dat[15:8] <= #1 dmouse0dat[15:8] - 1'd1;
+    else if (dmouse0y_inc || dmouse0y_dec)
+      dmouse0dat[15:8] <= #1 dmouse0dat[15:8] + {{7{!dmouse0y_inc}},1'b1};
     else
       dmouse0dat[9:8] <= #1 {!_djoy1[1], _djoy1[1] ^ _djoy1[3]};
   end
@@ -419,10 +426,8 @@ always @ (posedge clk) begin
   if (clk7_en) begin
     if (test_load)
       dmouse1dat[7:2] <= #1 test_data[7:2];
-    else if ((!_dpin4 && _tpin4 && _tpin2) || (_dpin4 && !_tpin4 && !_tpin2) || (!_dpin2 && _tpin2 && !_tpin4) || (_dpin2 && !_tpin2 && _tpin4))
-      dmouse1dat[7:0] <= #1 dmouse1dat[7:0] + 1'd1;
-    else if ((!_dpin4 && _tpin4 && !_tpin2) || (_dpin4 && !_tpin4 && _tpin2) || (!_dpin2 && _tpin2 && _tpin4) || (_dpin2 && !_tpin2 && !_tpin4))
-      dmouse1dat[7:0] <= #1 dmouse1dat[7:0] - 1'd1;
+    else if (dmouse1x_inc || dmouse1x_dec)
+      dmouse1dat[7:0] <= #1 dmouse1dat[7:0] + {{7{!dmouse1x_inc}},1'b1};
     else
       dmouse1dat[1:0] <= #1 {!_dpin4, _dpin4 ^ _dpin2};
   end
@@ -432,10 +437,8 @@ always @ (posedge clk) begin
   if (clk7_en) begin
     if (test_load)
       dmouse1dat[15:10] <= #1 test_data[15:10];
-    else if ((!_dpin3 && _tpin3 && _tpin1) || (_dpin3 && !_tpin3 && !_tpin1) || (!_dpin1 && _tpin1 && !_tpin3) || (_dpin1 && !_tpin1 && _tpin3))
-      dmouse1dat[15:8] <= #1 dmouse1dat[15:8] + 1'd1;
-    else if ((!_dpin3 && _tpin3 && !_tpin1) || (_dpin3 && !_tpin3 && _tpin1) || (!_dpin1 && _tpin1 && _tpin3) || (_dpin1 && !_tpin1 && !_tpin3))
-      dmouse1dat[15:8] <= #1 dmouse1dat[15:8] - 1'd1;
+    else if (dmouse1y_inc || dmouse1y_dec)
+      dmouse1dat[15:8] <= #1 dmouse1dat[15:8] + {{7{!dmouse1y_inc}},1'b1};
     else
       dmouse1dat[9:8] <= #1 {!_dpin3, _dpin3 ^ _dpin1};
   end
@@ -444,12 +447,16 @@ end
 //--------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------
 
+// In joystick mode, only docking bits supply the low two bits of each byte.
+// Clearing the mouse bits prevents a carry into bit 2 of either sum.
+wire [15:0] mouse0dat_masked = mouse0dat & (joy1enable ? 16'hfcfc : 16'hffff);
+wire [15:0] joy0dat_sum = {mouse0dat_masked[15:8] + dmouse0dat[15:8],
+                         mouse0dat_masked[7:0] + dmouse0dat[7:0]};
+
 // data output multiplexer
 always @(*) begin
-  if ((reg_address_in[8:1]==JOY0DAT[8:1]) && joy1enable)//read port 1 joystick
-    data_out[15:0] = {mouse0dat[15:10] + dmouse0dat[15:10],dmouse0dat[9:8],mouse0dat[7:2] + dmouse0dat[7:2],dmouse0dat[1:0]};
-  else if (reg_address_in[8:1]==JOY0DAT[8:1])//read port 1 mouse
-    data_out[15:0] = {mouse0dat[15:8] + dmouse0dat[15:8],mouse0dat[7:0] + dmouse0dat[7:0]};
+  if (reg_address_in[8:1]==JOY0DAT[8:1])//read port 1 joystick or mouse
+    data_out[15:0] = joy0dat_sum;
   else if ((reg_address_in[8:1]==JOY1DAT[8:1]) && joy2enable)//read port 2 joystick
     data_out[15:0] = dmouse1dat;
   else if (reg_address_in[8:1]==JOY1DAT[8:1])//read port 2 mouse
