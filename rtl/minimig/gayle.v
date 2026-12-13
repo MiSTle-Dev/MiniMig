@@ -36,6 +36,7 @@
 module gayle
 (
 	output [15:0] hdd_metadata,
+	input wire hdd_present,
 	input	clk,
 	input clk7_en,
 	input	reset,
@@ -213,6 +214,7 @@ assign disk_led = drq;
 
 ide ide (
 	.command_metadata(hdd_metadata),
+	.hdd_present(hdd_present),
 	.clk(clk),
 	.clk_en(1'b1/*clk7_en*/),
 	.reset(reset),

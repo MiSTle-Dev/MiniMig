@@ -11,6 +11,7 @@ wire [1:0] irq;
 reg [1:0] ack=0;
 wire [15:0] hdd_data_in, data_out;
 ide dut(.clk(clk),.clk_en(1'b1),.reset(reset),.drq(drq),
+ .hdd_present(1'b1),
  .address_in(address_in),.sel_secondary(1'b0),.data_in(data_in),.data_out(data_out),
  .data_oe(),.rd(rd),.hwr(hwr),.lwr(lwr),.sel_ide(sel_ide),.intreq(irq),.intreq_ack(ack),
  .nrdy(),.hdd0_ena(2'b11),.hdd1_ena(2'b11),.fifo_rd(),.fifo_wr(),

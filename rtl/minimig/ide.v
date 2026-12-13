@@ -40,6 +40,7 @@
 module ide
 (
 	output [15:0] command_metadata,
+	input wire hdd_present,
 	input          clk,
 	input          clk_en,
 	input          reset,
@@ -135,7 +136,9 @@ wire	fifo_last_in;  // last word of a sector is being written
 
 
 // HDD status register
-assign status = {bsy,drdy,2'b00,drq,2'b00,err};
+// Report ready only after a drive has been probed. Internal completion and
+// error handling must still work when the last image is ejected.
+assign status = {bsy,drdy && hdd_present,2'b00,drq,2'b00,err};
 
 // packet states
 reg  [1:0] packet_state;
@@ -267,11 +270,12 @@ assign command_metadata = {command_generation, busy, dev[1], tfr[7]};
 assign hdd_data_in = hdd_addr == 7 ? {command_generation, busy, dev[1], tfr[7]} :
                      tfr_sel==0 ? fifo_data_out : {7'h0, dev[1], tfr_out};
 
-// task file registers
+// Reset already clears busy and selects the master locally. Restore the
+// matching drive/head byte through the same single task file write port.
 always @(posedge clk)
 	if (clk_en) begin
-		if (tfr_we)
-			tfr[tfr_sel] <= tfr_in;
+		if (reset || tfr_we)
+			tfr[reset ? 3'd6 : tfr_sel] <= reset ? 8'ha0 : tfr_in;
 	end
 
 assign tfr_out = tfr[tfr_sel];

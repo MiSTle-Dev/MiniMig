@@ -5,7 +5,7 @@ module storage_tb;
   reg reset = 1, amiga_reset = 0;
   reg [ 7:0] mounted = 0;
   reg [63:0] image_size = 0;
-  wire cmd_req, dat_req;
+  wire cmd_req, dat_req, hdd_present;
   wire [15:0] hd_in, hd_out, metadata;
   wire [2:0] hd_addr;
   wire hd_wr, hd_status, hd_write, hd_read;
@@ -19,6 +19,7 @@ module storage_tb;
       .clk(clk),
       .clk_en(1'b1),
       .reset(reset || amiga_reset),
+      .hdd_present(hdd_present),
       .drq(drq),
       .address_in(address),
       .sel_secondary(1'b0),
@@ -68,6 +69,7 @@ module storage_tb;
       .hdd_dat_req(dat_req),
       .hdd_data_in(hd_in),
       .hdd_metadata(metadata),
+      .hdd_present(hdd_present),
       .hdd_addr(hd_addr),
       .hdd_data_out(hd_out),
       .hdd_wr(hd_wr),
@@ -99,13 +101,15 @@ module storage_tb;
   reg [7:0] written[0:511];
   reg fail_next = 0, active_error = 0;
   reg stall_transport = 0;
+  reg delay_accept = 0;
+  reg [31:0] rdb_sector[0:1];
   reg [15:0] rdb_heads[0:1];
   reg [15:0] rdb_sectors[0:1];
   reg [15:0] rdb_cylinders[0:1];
   function [7:0] disk_byte(input integer slot, input [31:0] lba, input integer index);
     begin
       disk_byte = (index ^ lba ^ (slot * 31));
-      if (lba == 0) begin
+      if (lba == rdb_sector[slot == 5]) begin
         disk_byte = 0;
         case (index)
           0:  disk_byte = "R";
@@ -130,6 +134,9 @@ module storage_tb;
     if (reset) begin
       busy  = 0;
       phase = 0;
+    end else if (!busy && delay_accept) begin
+      // MCU transfers advance the shared address without a core acknowledgement.
+      byte_addr = byte_addr + 1'b1;
     end else if (!busy && (|sd_rd || |sd_wr)) begin
       if (((sd_rd | sd_wr) & ((sd_rd | sd_wr) - 1)) != 0) $fatal(1, "nonexclusive request");
       selected = 0;
@@ -166,6 +173,7 @@ module storage_tb;
     end
   end
   always @(posedge clk) begin
+    if (fdc_busy && (!busy || selected >= 4)) $fatal(1, "false floppy acknowledgement");
     if (fdc_strobe) begin
       fdc_bytes = fdc_bytes + 1;
       if (selected >= 4) $fatal(1, "HDD data leaked to floppy");
@@ -253,6 +261,50 @@ module storage_tb;
     if (timeout == 30000) $fatal(1, "idle timeout state=%0d meta=%h", dut.state, metadata);
     tick(4);
   endtask
+  task check_reset_status(input [7:0] expected);
+    @(negedge clk);
+    address = 7;
+    rd = 1;
+    #1;
+    if (guest_out !== {expected, 8'h00} || irq !== 0 || cmd_req || dat_req || drq)
+      $fatal(1, "IDE reset status %h expected %h, IRQ %b", guest_out, expected, irq);
+    @(negedge clk);
+    address = 6;
+    #1;
+    if (guest_out !== 16'ha000) $fatal(1, "stale drive/head after reset: %h", guest_out);
+    @(negedge clk);
+    rd = 0;
+  endtask
+  task collide_with_ide(input floppy_write);
+    integer prior_requests, prior_bytes, prior_done;
+    prior_requests = requests;
+    prior_bytes = fdc_bytes;
+    prior_done = fdc_completions;
+    delay_accept = 1;
+    issue(8'h20, 0, 81, 1);
+    wait (dut.sector_request);
+    // Paula asserts its request on the same rising edge that grants IDE.
+    @(posedge clk);
+    fdc_sector <= 7;
+    fdc_rd <= floppy_write ? 0 : 1;
+    fdc_wr <= floppy_write ? 1 : 0;
+    tick(32);
+    if (sd_rd !== 8'h10 || sd_wr !== 0 || sector !== 81) $fatal(1, "IDE grant changed while pending");
+    delay_accept = 0;
+    // Like Paula, take busy alone as acknowledgement.
+    wait (fdc_busy);
+    @(posedge clk);
+    fdc_rd <= 0;
+    fdc_wr <= 0;
+    if (selected != 0 || active_sector != 7 || active_write != floppy_write) $fatal(1, "wrong floppy transfer");
+    read_sector(4, 81);
+    idle;
+    if (requests != prior_requests + 2 || fdc_completions != prior_done + 1 ||
+        fdc_bytes != prior_bytes + (floppy_write ? 0 : 512)) $fatal(1, "lost floppy transfer");
+    if (floppy_write)
+      for (integer i = 0; i < 512; i = i + 1)
+        if (written[i] !== 8'h5a) $fatal(1, "wrong floppy payload at %0d", i);
+  endtask
   task mount_image(input integer drive, input [63:0] bytes);
     @(negedge clk);
     image_size = bytes;
@@ -287,6 +339,15 @@ module storage_tb;
     idle;
   endtask
   integer before_requests;
+  task check_rdb_search(input integer blocks, location, reads, input expected_present);
+    before_requests = requests;
+    rdb_sector[1] = location;
+    mount_image(1, 512 * blocks);
+    probe_done(1);
+    if (dut.present[1] !== expected_present || requests != before_requests + reads || active_sector != reads - 1)
+      $fatal(1, "RDB at %0d in %0d blocks: present=%b reads=%0d last=%0d",
+             location, blocks, dut.present[1], requests - before_requests, active_sector);
+  endtask
   task reject_image(input [63:0] bytes);
     before_requests = requests;
     mount_image(1, bytes);
@@ -297,6 +358,8 @@ module storage_tb;
       $fatal(1, "invalid image accepted: %h", bytes);
   endtask
   initial begin
+    rdb_sector[0] = 0;
+    rdb_sector[1] = 1;
     rdb_cylinders[0] = 64;
     rdb_cylinders[1] = 64;
     rdb_heads[0] = 2;
@@ -306,11 +369,23 @@ module storage_tb;
     tick(8);
     @(negedge clk);
     reset = 0;
+    check_reset_status(8'h00);
     // The RAM is initially unknown: validity must prevent a command from consuming it.
     before_requests = requests;
     issue(8'hec, 0, 0, 1);
     idle;
     if (!backend.error || requests != before_requests) $fatal(1, "uninitialized media was exposed");
+    // Ejection on the first eligible probe cycle must override the old image size.
+    amiga_reset = 1;
+    mount_image(1, 512 * 32);
+    amiga_reset = 0;
+    image_size = 0;
+    mounted = 8'h20;
+    tick(1);
+    @(negedge clk);
+    mounted = 0;
+    tick(10);
+    if (requests != before_requests) $fatal(1, "started an RDB search on an ejected image");
     @(negedge clk);
     image_size = 64'd411648 * 512;
     mounted = 8'h10;
@@ -324,8 +399,13 @@ module storage_tb;
     mounted = 0;
     wait (dut.examined == 3);
     tick(4);
+    if (requests != before_requests + 3) $fatal(1, "expected one master and two slave probe reads");
     check_identify(0, 411648, 64, 2, 11, 0);
     check_identify(1, 1000, 64, 4, 17, 0);
+    // The RDB supplies geometry only. Guest LBA 0 still maps to image sector 0.
+    issue(8'h20, 1, 0, 1);
+    read_sector(5, 0);
+    idle;
     issue(8'h20, 0, 411647, 1);
     read_sector(4, 411647);
     idle;
@@ -389,12 +469,51 @@ module storage_tb;
     @(negedge clk);
     fdc_sector = 7;
     fdc_rd = 1;
-    wait (fdc_busy && dut.owner == 2);
+    wait (fdc_busy);
     @(negedge clk);
     fdc_rd = 0;
     read_sector(4, 80);
     idle;
     if (fdc_bytes != 512 || fdc_completions != 1) $fatal(1, "floppy arbitration %0d %0d", fdc_bytes, fdc_completions);
+    collide_with_ide(0);
+    collide_with_ide(1);
+    // A floppy translation may never return after CPU RESET. No SD busy/done
+    // will arrive to release the grant, and the next IDE command must still run.
+    before_requests = requests;
+    delay_accept = 1;
+    @(negedge clk);
+    fdc_rd = 1;
+    wait (sd_rd == 1);
+    @(negedge clk);
+    amiga_reset = 1;
+    tick(1);
+    fdc_rd <= 0;
+    tick(3);
+    @(negedge clk);
+    amiga_reset = 0;
+    if (sd_rd || sd_wr || dut.owner != dut.OWN_IDLE) $fatal(1, "reset left a stale floppy grant");
+    check_reset_status(8'h40);
+    delay_accept = 0;
+    issue(8'h20, 0, 82, 1);
+    read_sector(4, 82);
+    idle;
+    if (requests != before_requests + 1) $fatal(1, "withdrawn floppy request reached SD");
+    // Cancel a queued IDE write before the Companion supplies its translation.
+    before_requests = requests;
+    delay_accept = 1;
+    issue(8'h30, 1, 83, 1);
+    await_drq;
+    for (integer i = 0; i < 256; i = i + 1) write_word(i);
+    wait (sd_wr == 8'h20);
+    @(negedge clk);
+    amiga_reset = 1;
+    tick(4);
+    @(negedge clk);
+    amiga_reset = 0;
+    delay_accept = 0;
+    check_reset_status(8'h40);
+    if (requests != before_requests || sd_wr || dut.owner != dut.OWN_IDLE)
+      $fatal(1, "cancelled IDE write reached SD");
     // Reset cancels Amiga service while allowing an accepted SD transaction to drain.
     issue(8'h20, 0, 90, 1);
     wait (busy);
@@ -441,11 +560,15 @@ module storage_tb;
     for (integer i = 0; i < 256; i = i + 1) write_word(16'h1234);
     idle;
     if (!backend.error) $fatal(1, "SD write failure not propagated");
+    // Probe through sector 15, never sector 16 or beyond the end of a short image.
+    check_rdb_search(1000, 15, 16, 1);
+    check_identify(1, 1000, 64, 4, 17, 0);
+    check_rdb_search(1000, 16, 16, 0);
+    check_rdb_search(3, 3, 3, 0);
+    check_rdb_search(1, 0, 1, 1);
     // Unvalidated high geometry bits must not alias into the narrowed RAM fields.
     rdb_heads[1] = 16'h0104;
-    mount_image(1, 512 * 3000);
-    probe_done(1);
-    if (dut.present[1] !== 0) $fatal(1, "oversized RDB heads accepted");
+    check_rdb_search(3000, 0, 1, 0);
     before_requests = requests;
     issue(8'hec, 1, 0, 1);
     idle;
@@ -489,9 +612,11 @@ module storage_tb;
     rdb_heads[1] = 4;
     rdb_sectors[1] = 17;
 
-    // Remount during a physical probe: drain the old transfer, then probe the new image.
+    // Remount mid-search. Drain the old transfer, then restart at sector zero.
+    rdb_sector[1] = 15;
     mount_image(1, 512 * 3000);
-    wait (busy);
+    wait (busy && active_sector == 2);
+    rdb_sector[1] = 0;
     mount_image(1, 512 * 3500);
     probe_done(1);
     check_identify(1, 3500, 64, 4, 17, 0);
@@ -526,17 +651,22 @@ module storage_tb;
     tick(4);
     @(negedge clk);
     amiga_reset = 0;
+    check_reset_status(8'h40);
     check_identify(1, 6000, 64, 4, 17, 0);
-    // Reset on probe completion must leave it unexamined so it can be retried.
+    // Reset on a later probe must restart the search at sector zero.
+    rdb_sector[1] = 1;
     mount_image(1, 512 * 7000);
-    wait (dut.state == dut.PROBE_FINISH);
+    wait (dut.state == dut.PROBE_FINISH && active_sector == 1);
     @(negedge clk);
     amiga_reset = 1;
     tick(4);
     @(negedge clk);
+    before_requests = requests;
     amiga_reset = 0;
     probe_done(1);
+    if (requests != before_requests + 2) $fatal(1, "reset did not restart RDB search");
     check_identify(1, 7000, 64, 4, 17, 0);
+    rdb_sector[1] = 0;
 
     // Cold reset invalidates retained RAM; commands cannot use it before a new mount/probe.
     @(negedge clk);

@@ -169,6 +169,7 @@ module minimig #(
 	input [7:0] sdc_byte_in_data,
 	output [7:0] sdc_byte_out_data,
 	output [15:0] hdd_metadata,
+	input wire hdd_present,
 	output hdd_cmd_req,
 	output hdd_dat_req,
 	input [2:0] hdd_addr,
@@ -1206,6 +1207,7 @@ gary GARY1
 gayle GAYLE1
 (
 	.hdd_metadata(hdd_metadata),
+	.hdd_present(hdd_present),
 	.clk(clk),
 	.clk7_en(clk7_en),
 	.reset(reset),

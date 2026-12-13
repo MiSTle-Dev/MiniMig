@@ -768,6 +768,7 @@ wire [31:0] fdc_sector;
 wire [7:0] fdc_write_data;
 wire fdc_busy, fdc_done, fdc_strobe;
 wire hdd_cmd_req, hdd_dat_req;
+wire hdd_present;
 wire [15:0] hdd_data_in, hdd_data_out, hdd_metadata;
 wire [2:0] hdd_addr;
 wire hdd_wr, hdd_status_wr, hdd_data_wr, hdd_data_rd;
@@ -868,6 +869,7 @@ minimig #(
 	.sdc_byte_addr(SDC_ADDR), .sdc_byte_in_data(SDC_READ_DATA), .sdc_byte_out_data(fdc_write_data),
 	.floppy_wrprot(cfg_floppy[1]),
 	.hdd_cmd_req(hdd_cmd_req), .hdd_dat_req(hdd_dat_req), .hdd_metadata(hdd_metadata),
+	.hdd_present(hdd_present),
 	.hdd_data_in(hdd_data_in), .hdd_addr(hdd_addr), .hdd_data_out(hdd_data_out),
 	.hdd_wr(hdd_wr), .hdd_status_wr(hdd_status_wr), .hdd_data_wr(hdd_data_wr), .hdd_data_rd(hdd_data_rd),
 	//m68k pins
@@ -1047,6 +1049,7 @@ sdc_controller storage (
 	.image_mounted(SDC_IMAGE_MOUNTED), .image_size(SDC_IMAGE_SIZE),
 	.hdd_cmd_req(hdd_cmd_req), .hdd_dat_req(hdd_dat_req), .hdd_data_in(hdd_data_in),
 	.hdd_metadata(hdd_metadata), .hdd_addr(hdd_addr), .hdd_data_out(hdd_data_out),
+	.hdd_present(hdd_present),
 	.hdd_wr(hdd_wr), .hdd_status_wr(hdd_status_wr),
 	.hdd_data_wr(hdd_data_wr), .hdd_data_rd(hdd_data_rd),
 	.fdc_rd(fdc_rd), .fdc_wr(fdc_wr), .fdc_sector(fdc_sector), .fdc_write_data(fdc_write_data),

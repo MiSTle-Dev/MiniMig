@@ -10,10 +10,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
-parser.add_argument('tests', nargs='*',
-    choices=['storage', 'control', 'kickstart', 'sdram', 'flash', 'flash_dspi', 'flash_startup', 'native_osd', 'board_options'])
+available = ['storage', 'sd_card', 'control', 'kickstart', 'sdram', 'flash', 'flash_dspi', 'flash_startup',
+             'native_osd', 'board_options']
+parser.add_argument('tests', nargs='*', choices=available)
 args = parser.parse_args()
-tests = args.tests or ['storage', 'control', 'kickstart', 'sdram', 'flash', 'flash_dspi', 'flash_startup', 'native_osd', 'board_options']
+tests = args.tests or available
 files = {
   'flash_startup': ['rtl/soc/minimig_icepi-zero_top.sv', 'rtl/soc/minimig_virtual_top.v',
                     'rtl/mistle/flash_boot.sv', 'rtl/mistle/flash_dspi_reader.sv', 'rtl/mistle/flash_dspi.v'],
@@ -24,6 +25,8 @@ files = {
                     'rtl/usb_hid_host/rtl/usb_hid_host_rom.v'],
   'native_osd': ['rtl/mistle/mistle_native_osd.v'],
   'storage': ['rtl/mistle/sdc_controller.sv', 'rtl/minimig/ide.v', 'rtl/minimig/ide_fifo.v'],
+  'sd_card': ['rtl/mistle/mcu_spi.v', 'rtl/mistle/sd_card.v', 'rtl/mistle/sd_rw.v',
+              'rtl/mistle/sdcmd_ctrl.v', 'sim/ebr_models.sv'],
   'control': ['rtl/mistle/mcu_spi.v', 'rtl/mistle/sysctrl.v', 'rtl/mistle/mistle_osd.sv', 'rtl/minimig/userio_config.v'],
   'kickstart': ['rtl/mistle/kickstart_loader.sv'],
   'sdram': ['sim/sdr_chip_model.v'],

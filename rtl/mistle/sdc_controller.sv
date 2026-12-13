@@ -14,6 +14,7 @@ module sdc_controller #(
     input hdd_dat_req,
     input [15:0] hdd_data_in,
     input [15:0] hdd_metadata,
+    output wire hdd_present,
     output reg [2:0] hdd_addr,
     output reg [15:0] hdd_data_out,
     output hdd_wr,
@@ -42,6 +43,7 @@ module sdc_controller #(
   reg [1:0] mounted;
   reg [1:0] examined;
   reg [1:0] present;
+  assign hdd_present = |present;
   reg active_drive;
   // Reset validity, not payload. One write port and an asynchronous drive-select read
   // allow this small table to use slice distributed RAM instead of payload registers.
@@ -69,11 +71,10 @@ module sdc_controller #(
   reg [7:0] buffer_read;
   reg [15:0] fifo_word;
   reg [15:0] identify_word;
-  reg [31:0] rdb_signature;
+  reg rdb_match;
   reg [15:0] parsed_cylinders, parsed_heads, parsed_sectors;
   reg sector_request;
   reg sector_write;
-  reg [31:0] request_sector;
   reg request_complete;
   reg request_error;
   reg [2:0] owner;
@@ -83,12 +84,10 @@ module sdc_controller #(
   reg [31:0] selected_sector;
   reg transport_turn;
   wire selected_hdd = owner == OWN_HDD;
-  assign sd_rd = !transport_started ? selected_rd : 8'b0;
-  assign sd_wr = !transport_started ? selected_wr : 8'b0;
   assign sd_sector = selected_sector;
   assign sd_write_data = selected_hdd ? buffer_read : fdc_write_data;
-  // Present busy while another client owns the bus, even before transport accepts it.
-  assign fdc_busy = owner == OWN_HDD || sd_busy;
+  // Paula treats busy as acceptance and drops its request on the next clock.
+  assign fdc_busy = owner == OWN_FDC && sd_busy;
   assign fdc_done = owner == OWN_FDC && sd_done;
   assign fdc_strobe = owner == OWN_FDC && sd_strobe;
 
@@ -103,6 +102,15 @@ module sdc_controller #(
   reg [5:0] after_status;
   wire live_command = hdd_metadata[9] && hdd_metadata[15:10] == generation && hdd_metadata[8] == 0;
   wire cancelled = amiga_reset || !live_command;
+  wire timed_out = {6'b0, timer} == TIMEOUT_CYCLES;
+  // A grant can wait for Companion translation. Withdraw the request if its client
+  // cancels before acceptance. Once busy has been seen, keep ownership until done.
+  wire hdd_pending = sector_request && !amiga_reset && (state == PROBE_WAIT || live_command) &&
+                     !image_mounted[{2'b10, active_drive}] && !timed_out;
+  wire fdc_pending = !amiga_reset && (|(selected_rd[3:0] & fdc_rd) || |(selected_wr[3:0] & fdc_wr));
+  wire request_pending = selected_hdd ? hdd_pending : fdc_pending;
+  assign sd_rd = !transport_started && request_pending ? selected_rd : 8'b0;
+  assign sd_wr = !transport_started && request_pending ? selected_wr : 8'b0;
 
   wire sector_buffer_write = owner == OWN_HDD && transport_started && sd_strobe && !sector_write;
   wire buffer_write = sector_buffer_write || state == BUFFER_LOW || state == BUFFER_HIGH;
@@ -126,10 +134,10 @@ module sdc_controller #(
     end else if (owner == OWN_IDLE) begin
       selected_rd <= 0;
       selected_wr <= 0;
-      if (!sd_busy) begin
-        if (sector_request && !amiga_reset && (state == PROBE_WAIT || !cancelled) && (!(|fdc_rd || |fdc_wr) || !transport_turn)) begin
+      if (!sd_busy && !amiga_reset) begin
+        if (hdd_pending && (!(|fdc_rd || |fdc_wr) || !transport_turn)) begin
           owner <= OWN_HDD;
-          selected_sector <= request_sector;
+          selected_sector <= lba;
           selected_rd <= sector_write ? 8'b0 : (active_drive ? 8'h20 : 8'h10);
           selected_wr <= sector_write ? (active_drive ? 8'h20 : 8'h10) : 8'b0;
           transport_started <= 0;
@@ -146,8 +154,8 @@ module sdc_controller #(
       end
     end else begin
       if (sd_busy) transport_started <= 1;
-      if (transport_started && sd_done) begin
-        if (owner == OWN_HDD) begin
+      if ((transport_started && sd_done) || (!transport_started && !sd_busy && !request_pending)) begin
+        if (selected_hdd && transport_started) begin
           request_complete <= 1;
           request_error <= sd_error;
         end
@@ -161,10 +169,13 @@ module sdc_controller #(
 
   wire service_state = state != IDLE && state < PROBE_START || state == COMPLETE || state == READ_LOW;
   wire mount_event = |image_mounted[5:4];
-  wire valid_geometry = rdb_signature == "RDSK" && parsed_heads != 0 && parsed_heads <= 16 &&
+  // The probe walks consecutive LBAs from zero. Stop at the first RDSK,
+  // at the image size for short images, or when the low nibble wraps.
+  wire [3:0] next_probe_sector = lba[3:0] + 4'd1;
+  wire probe_more = !rdb_match && next_probe_sector != 0 && {25'b0, next_probe_sector} != capacity;
+  wire valid_geometry = rdb_match && parsed_heads != 0 && parsed_heads <= 16 &&
                         parsed_sectors != 0 && parsed_sectors <= 255 && parsed_cylinders != 0;
-  wire probe_commit = state == PROBE_FINISH && valid_geometry && !mount_event &&
-                      !amiga_reset && {6'b0, timer} != TIMEOUT_CYCLES;
+  wire probe_commit = state == PROBE_FINISH && valid_geometry && !mount_event && !amiga_reset && !timed_out;
   // sd_card emits a one-hot image_mounted pulse with one shared image_size payload.
   // Mounts win over probes; a probe for the other drive waits until this port is free.
   always @(posedge clk) begin
@@ -248,13 +259,14 @@ module sdc_controller #(
       if (owner == OWN_HDD && sd_busy) sector_request <= 0;
       if (state == IDLE || state == STATUS || state == FIFO_WRITE || state == FIFO_POP || sd_strobe || request_complete)
         timer <= 0;
-      else if (timer != TIMEOUT_CYCLES) timer <= timer + 1'b1;
+      else if (!timed_out) timer <= timer + 1'b1;
 
       case (state)
         IDLE: begin
-          if (!amiga_reset && owner == OWN_IDLE && !sd_busy) begin
+          if (!amiga_reset && !mount_event && owner == OWN_IDLE && !sd_busy) begin
             if ((mounted & ~examined) != 0) begin
               active_drive <= mounted[0] && !examined[0] ? 0 : 1;
+              lba <= 0;
               state <= PROBE_START;
             end else if (hdd_cmd_req) begin
               generation <= hdd_metadata[15:10];
@@ -340,7 +352,6 @@ module sdc_controller #(
           end
         end
         SECTOR_START: begin
-          request_sector <= lba;
           sector_write <= writing;
           sector_request <= 1;
           state <= SECTOR_WAIT;
@@ -438,7 +449,6 @@ module sdc_controller #(
           end else state <= WAIT_WRITE;
         end
         PROBE_START: begin
-          request_sector <= 0;
           sector_write <= 0;
           sector_request <= 1;
           state <= PROBE_WAIT;
@@ -456,10 +466,10 @@ module sdc_controller #(
         PROBE_GAP: state <= PROBE_PARSE;
         PROBE_PARSE: begin
           case (buffer_addr)
-            0:  rdb_signature[31:24] <= buffer_read;
-            1:  rdb_signature[23:16] <= buffer_read;
-            2:  rdb_signature[15:8] <= buffer_read;
-            3:  rdb_signature[7:0] <= buffer_read;
+            0:  rdb_match <= buffer_read == "R";
+            1:  rdb_match <= rdb_match && buffer_read == "D";
+            2:  rdb_match <= rdb_match && buffer_read == "S";
+            3:  rdb_match <= rdb_match && buffer_read == "K";
             66: parsed_cylinders[15:8] <= buffer_read;
             67: parsed_cylinders[7:0] <= buffer_read;
             70: parsed_sectors[15:8] <= buffer_read;
@@ -472,9 +482,14 @@ module sdc_controller #(
         end
         PROBE_FINISH: begin
           if (!mount_event && !amiga_reset) begin
-            if (probe_commit) present[active_drive] <= 1;
-            examined[active_drive] <= 1;
-            state <= IDLE;
+            if (probe_more) begin
+              lba <= lba + 1'b1;
+              state <= PROBE_START;
+            end else begin
+              if (probe_commit) present[active_drive] <= 1;
+              examined[active_drive] <= 1;
+              state <= IDLE;
+            end
           end
         end
         default: state <= IDLE;
@@ -501,7 +516,7 @@ module sdc_controller #(
         state <= IDLE;
         sector_request <= 0;
       end
-      if (timer == TIMEOUT_CYCLES && state != IDLE) begin
+      if (timed_out && state != IDLE) begin
         // Consume the timeout so ERROR_REG -> ERROR_GAP -> STATUS can finish.
         timer <= 0;
         sector_request <= 0;
