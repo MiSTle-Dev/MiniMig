@@ -5,8 +5,8 @@ Only IcePi Zero (LFE5U-25F) and IcePi Zero XL (LFE5U-45F) are included.
 
 The stable TG68K, chipset, Amber, SDRAM/cache, RTG, C2P and HDMI/audio paths are retained. The board top is SystemVerilog.
 EightThirtyTwo, cfide, controller firmware, VGA/dithering, jcapture/JTAG debug, I2S and drive-sound outputs are removed.
-The XL mixes Toccata and Paula audio into HDMI and uses the Amiga power LED to control the Paula low-pass filter.
-Zero sends Paula audio directly to HDMI. Local USB is joystick-only.
+Both boards support [Picasso96 RTG](#rtg-video-picasso96) at 1024×768 and 1280×720. Zero XL also adds
+[a Paula low-pass filter and Toccata playback](#hdmi-audio). Local USB is joystick-only.
 
 ## Build
 
@@ -113,16 +113,27 @@ The local USB joystick host defaults to on for Zero XL and off for Zero. Overrid
 `USB_JOYSTICKS` parameter to change this. One 60 MHz host handles both ports. Companion handles keyboard and mouse input.
 Joystick input sources merge before the swap setting is applied.
 
+## HDMI audio
+
+IcePi Zero sends unfiltered Paula audio to HDMI. **Zero XL** adds two features.
+
+- **Paula low-pass filter.** Amiga software controls the filter through the power LED signal. The filter
+  is active when the LED is on and bypassed when it is off. It affects Paula audio only.
+- **Toccata sound card.** AmigaOS detects the [Toccata](rtl/fpga-toccata/readme.md) through Zorro II
+  AutoConfig. Use a Toccata-compatible driver, such as the Toccata driver for AHI, for 8-bit or 16-bit
+  mono or stereo playback. The core mixes Toccata and Paula into the same HDMI output. Recording is unsupported.
+
+On both boards, **F12 → Settings → Volume** controls the HDMI output. Set **Stereo Mix** to **Disabled**
+to keep the left and right channels separate. The default **Enabled** setting sends their average to both channels.
+
 ## RTG video (Picasso96)
 
-Both IcePi Zero and Zero XL retain the IcePi MiniMig RTG implementation. RTG stores its framebuffer in Fast RAM
-and selects **1024×768** or **1280×720** at runtime using bit 1 of `$B80110`. Both use the same 66 MHz pixel
-clock. The wide raster runs at 53.33 Hz. Native Amiga video is selected at boot;
-Picasso96 switches to RTG when an RTG screen is opened. Companion continues to provide the OSD in either mode.
+Both boards use the same `minimig.card` **1.17** driver. Each board’s bitstream supports both HDMI profiles. The Amiga boots
+in native video and switches to RTG when Picasso96 opens an RTG screen. The Companion OSD works in either mode.
 
-Select a **68020 CPU configuration** and enough Fast RAM for AmigaOS and the framebuffer. Use the matching
-`minimig.card` **1.17** driver included in this repository. It reserves 4 MiB by default and reduces the reservation
-if allocation fails. The monitor tooltype `VIDEOMEMORY=<n>` requests 1–7 MiB.
+In **F12 → System**, select **68020** for **CPU** and **Maximum** for **Fastmem** to leave room for AmigaOS
+and the framebuffer. The driver requests 4 MiB of Fast RAM by default and reduces the reservation if allocation
+fails. The optional `VIDEOMEMORY=<n>` monitor tooltype accepts 1–7 MiB.
 
 ### Build the RTG driver
 
@@ -151,32 +162,75 @@ Serial logging is disabled by default and can be enabled with `DEBUG=1`.
    ```
 
 3. Rename `DEVS:Monitors/PicassoIV` and `PicassoIV.info` to `Minimig` and `Minimig.info`.
-4. Open the Minimig monitor icon's Information window, set `BOARDTYPE=minimig`, and optionally add
-   `VIDEOMEMORY=<n>`. Add the `RTG720P` tooltype for 1280×720 or leave it out for 1024×768.
-5. Reboot, open **Picasso96Mode**, attach a setting to the Minimig board, create and test modes, then save.
-   Select a tested Workbench mode in **Prefs:ScreenMode**.
+4. In Workbench, select the **Minimig** monitor icon, open **Information** and replace the existing
+   `BOARDTYPE` entry with `BOARDTYPE=minimig`. Choose a profile below, save the icon and reboot.
 
-The driver does not install a mode list automatically. The ADF transfers the driver; install Picasso96 separately.
-Run `MinimigRTG:rtgcheck` to inspect board ID/status, available Fast RAM and driver detection without switching video.
+### Choose an HDMI profile
 
-### Modes and limitations
+The driver reads the monitor tooltypes at startup. One profile applies to every RTG screen, including games
+and Workbench. Both profiles use a 66 MHz pixel clock. Check that your display accepts the selected refresh rate.
 
-The driver uses the largest equal horizontal and vertical repetition factors that fit, preserving the aspect ratio.
-CLUT (8-bit), RGB565 and RGB555 are supported. These limits apply before cropping.
-
-| Raster | 1× | 2× | 3× |
+| HDMI output | Refresh rate | Monitor tooltypes, one per line | Full-screen source sizes |
 | --- | --- | --- | --- |
-| Default | 1024×768 | 512×384 | 341×256 |
-| RTG720P | 1280×720 | 640×360 | 426×240 |
+| 1024×768 (default) | 60.93 Hz | `BOARDTYPE=minimig` | 1024×768 or 512×384 |
+| 1280×720 | 53.33 Hz | `BOARDTYPE=minimig`<br>`RTG720P` | 1280×720 or 640×360 |
 
-Modes start at 16×16. The driver crops the right edge to a multiple of 16 source pixels and the bottom to
-16 lines (8 at 2×), preserving bitmap stride. A 640×360 mode fills the wide raster at 2×.
+For example, to use 720p and request 4 MiB of video memory, enter these three tooltypes on separate lines.
 
-Horizontal panning is unsupported. Dragged screens must share pixel format and repetition settings; split positions
-retain single-output-line precision. Rendering uses the CPU, with no hardware blitter or sprite acceleration.
-Applications control double buffering through P96. Vertical repetition rereads rows from SDRAM.
+```text
+BOARDTYPE=minimig
+RTG720P
+VIDEOMEMORY=4
+```
 
-Use driver 1.17 for runtime raster selection. Mode clock settings do not reprogram the physical HDMI timing.
+`RTG720P` is a standalone flag. Remove it to return to 1024×768. After changing profiles, save the icon,
+reboot and retest your modes. The driver selects the raster through bit 1 of `$B80110`.
+
+### Create modes in Picasso96Mode
+
+1. Open **Picasso96Mode** and attach a setting to the **Minimig** board. The transfer ADF supplies the
+   driver and diagnostic. Create the mode list yourself.
+2. Enter the source resolution. For a full-screen desktop with larger text, start with **512×384** on the
+   default profile or **640×360** on the 720p profile. The driver doubles each pixel in both directions.
+3. Create a mode for each color format you need. Choose 8-bit CLUT for indexed color or 15-bit RGB555
+   or 16-bit RGB565 for direct color. Direct color uses twice as much framebuffer memory as CLUT.
+4. Test each mode and check that the pointer and desktop edges are visible. Save the working modes, then
+   select a Workbench mode in **Prefs:ScreenMode**.
+
+If the board is missing, check `BOARDTYPE` and the installed driver path. Run `MinimigRTG:rtgcheck` from the
+mounted ADF to inspect the RTG ID, status, available Fast RAM and driver detection without switching video.
+
+### How custom modes fit the screen
+
+The driver accepts sizes from 16×16 up to the selected profile's dimensions. It tries 3×, 2× and 1× in
+that order, using the largest factor that fits both dimensions. The table shows the visible image after
+cropping and scaling. Black borders fill the remaining area.
+
+| Source in Picasso96Mode | Default 1024×768 | With `RTG720P` 1280×720 |
+| --- | --- | --- |
+| 320×200 | 3× → 960×576 | 3× → 960×576 |
+| 320×240 | 3× → 960×720 | 3× → 960×720 |
+| 320×256 | 3× → 960×768 | 2× → 640×512 |
+| 512×384 | 2× → **1024×768** | 1× → 512×384 |
+| 640×360 | 1× → 640×352 | 2× → **1280×720** |
+| 640×480 | 1× → 640×480 | 1× → 640×480 |
+| 800×600 | 1× → 800×592 | 1× → 800×592 |
+| 1024×768 | 1× → **1024×768** | Too tall |
+| 1280×720 | Too wide | 1× → **1280×720** |
+
+To keep the entire desktop visible, choose a width divisible by 16 and a height divisible by 16
+(8 is sufficient at 2×). The driver trims partial blocks from the right and bottom while preserving
+the bitmap stride. It centers the image in 16-pixel steps, placing any extra block on the right or bottom.
+
+### RTG limitations
+
+- Out-of-range sizes disable RTG scanout. Mode clock settings do not reprogram the physical HDMI timing.
+- Horizontal panning is unsupported. Dragged screens must share pixel format and repetition settings.
+  Split positions have single-output-line precision. The driver disables splits too close to either edge
+  to prefill the RTG FIFOs.
+- Rendering uses the CPU. The driver provides no hardware blitter or sprite acceleration. Applications
+  control double buffering through P96. Vertical repetition rereads rows from SDRAM.
+
 See the [driver README](amiga_sw/rtg/README) for detailed behavior and version history.
 
 ## Tests and simulation
