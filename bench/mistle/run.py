@@ -2,8 +2,11 @@
 """Repeatable regressions for the real MiSTle/IDE/configuration/ROM interfaces."""
 from pathlib import Path
 import argparse
+import gzip
 import subprocess
+import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
@@ -28,6 +31,16 @@ files = {
   'flash_dspi': ['rtl/mistle/flash_boot.sv', 'rtl/mistle/flash_dspi_reader.sv', 'rtl/mistle/flash_dspi.v'],
 }
 with tempfile.TemporaryDirectory(prefix='minimig-mistle-tests-') as work:
+  if 'control' in tests:
+    # Feed the SPI test the freshly generated ROM, including the version seen by Companion.
+    generator = [sys.executable, str(ROOT / 'tools/build_menu.py')]
+    expected = subprocess.check_output([*generator, '--print-version'], text=True).strip()
+    for version, options in [('0.1.0-test', ['--version', '0.1.0-test']), (expected, [])]:
+      subprocess.run([*generator, '--output', work, *options], check=True)
+      rom = bytes.fromhex((Path(work) / 'amiga_xml.hex').read_text())
+      menu = ET.fromstring(gzip.decompress(rom))
+      if len(rom) != 2048 or menu.get('version') != version or version in ('', 'unset'):
+        raise RuntimeError(f'Invalid Companion ROM or version, expected {version!r}')
   for name in tests:
     boards = ['icepi-zero', 'icepi-zero-xl'] if name == 'board_options' else ['icepi-zero']
     for board in boards:
@@ -38,8 +51,11 @@ with tempfile.TemporaryDirectory(prefix='minimig-mistle-tests-') as work:
         options = ['-i', '-I', str(board_dir), '-I', str(ROOT / 'rtl/soc')]
       if name == 'board_options':
         options.append(f'-Pboard_options_tb.XL={int(board == "icepi-zero-xl")}')
+      if name == 'control':
+        options = ['-I', work]
       subprocess.run(['iverilog', '-g2012', '-DENABLE_RTC', *options, '-I', str(ROOT / 'config'),
               '-s', name + '_tb', '-o', str(binary), str(ROOT / f'bench/mistle/{name}_tb.sv'),
               *(str(ROOT / f) for f in files[name])], check=True)
-      subprocess.run(['vvp', str(binary)], cwd=board_dir if name == 'board_options' else ROOT / 'config', check=True)
+      run_dir = {'board_options': board_dir, 'control': work}.get(name, ROOT / 'config')
+      subprocess.run(['vvp', str(binary)], cwd=run_dir, check=True)
 # vim: ts=2 sw=2 tw=120 et

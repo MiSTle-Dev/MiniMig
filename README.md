@@ -22,9 +22,14 @@ Each build generates its compressed Companion menu from `config/amiga.xml`, then
 Builds do not program the board. Bitstreams, resource reports and timing reports are in each board's
 `Minimig_IcePi-Zero*` implementation directory. A generated bitstream alone does not establish timing closure.
 
-To package both boards and the [RTG driver disk](#build-the-rtg-driver), run `./build.sh --version 0.1.0`.
-Use `./build.sh --copy-only --version 0.1.0` to reuse all three existing outputs. The version labels the
-bitstream filenames in `dist/`. MiSTle uses the separate Companion firmware and has no EightThirtyTwo boot ROM.
+The Companion menu embeds the core version from `git describe --tags --always --dirty`. Companion firmware
+with string version support shows it under **About → Core**. Outside Git the generator uses the SVN revision
+if available, otherwise `unknown`. Run `python3 tools/build_menu.py --print-version` to preview it.
+
+To package both boards and the [RTG driver disk](#build-the-rtg-driver), run `./build.sh`. Use
+`./build.sh --version 0.1.0` to set the same version in both menus and bitstream filenames. Each board script
+also accepts `--version` as its first option. With `--copy-only`, the version only labels the files in `dist/`.
+Companion firmware is versioned separately.
 
 ## FPGA Companion and media
 

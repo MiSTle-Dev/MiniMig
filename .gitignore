@@ -30,6 +30,9 @@ build.sh
 !/build.sh
 /dist/
 
+# Generated Companion ROM includes the current Git revision
+/config/amiga_xml.hex
+
 # ignore generated version file
 rtl/minimig/minimig_version.vh
 

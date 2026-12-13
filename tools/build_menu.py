@@ -2,15 +2,42 @@
 """Generate Companion gzip XML in one dedicated 2 KiB byte-wide EBR."""
 import argparse
 import gzip
+import subprocess
 from pathlib import Path
 import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 # One ECP5 DP16KD holds 2048 byte entries (the ninth bit per entry is unused).
 MENU_BYTES = 2048
+
+
+def core_version():
+  # Match NanoMig's src/scripts/update_xml.tcl, even when called from a board directory.
+  for command, prefix in (
+      (["git", "describe", "--tags", "--always", "--dirty"], ""),
+      (["svn", "info", "--show-item", "revision"], "SVN r")):
+    try:
+      revision = subprocess.check_output(command, cwd=ROOT, stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+      continue
+    if revision:
+      return prefix + revision
+  return "unknown"
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, default=ROOT / "config")
+parser.add_argument("--version", help="override the core version in the Companion menu")
+parser.add_argument("--print-version", action="store_true", help="print the core version without writing the ROM")
 args = parser.parse_args()
+if args.version is not None and not args.version.strip():
+  parser.error("core version must not be empty")
+version = args.version or core_version()
+if args.print_version:
+  print(version)
+  raise SystemExit
+print(f"Core version: {version}")
 root = ET.parse(ROOT / "config/amiga.xml").getroot()
+root.set("version", version)
 for node in root.iter():
   if node.text is not None and not node.text.strip(): node.text = None
   node.tail = None

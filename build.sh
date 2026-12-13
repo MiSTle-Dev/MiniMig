@@ -6,8 +6,8 @@ cd "$(dirname "$(readlink -f "$0")")"
 usage() {
     echo "Usage: ./build.sh [--version NAME | --version=NAME] [--copy-only]"
     echo "Build IcePi Zero, Zero XL and the RTG disk image into dist/."
-    echo "--version labels the bitstream filenames. By default use the Git tag or commit."
-    echo "--copy-only packages existing outputs without running any builds."
+    echo "--version sets the Companion core version and filenames. Defaults to git describe --tags --always --dirty."
+    echo "--copy-only packages existing outputs without changing their embedded version."
 }
 
 copy_only=false
@@ -42,13 +42,7 @@ while (( $# )); do
 done
 
 if [[ -z $version ]]; then
-    version=$(git tag --points-at HEAD | LC_ALL=C sort | sed -n '1p')
-    if [[ -z $version ]]; then
-        version=$(git rev-parse --short=12 HEAD)
-    fi
-    if ! git diff --quiet --ignore-submodules=untracked HEAD; then
-        version+=-dirty
-    fi
+    version=$(python3 tools/build_menu.py --print-version)
 fi
 file_version=${version//\//%2F}
 
@@ -84,7 +78,7 @@ for path in "${bitfiles[@]}"; do
     if ! "$copy_only"; then
         echo "Building $board ($version)"
         touch "$stage/start"
-        "./fpga/$board/build.sh"
+        "./fpga/$board/build.sh" --version="$version"
         if [[ ! $bit -nt $stage/start ]]; then
             echo "$board did not produce a new $bit" >&2
             exit 1
