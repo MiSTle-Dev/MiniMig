@@ -416,9 +416,9 @@ LOCATE COMP "sd_dat[1]" SITE "R14";
 IOBUF PORT "sd_dat[1]" IO_TYPE=LVCMOS33 PULLMODE=UP;
 LOCATE COMP "sd_dat[2]" SITE "M15";
 IOBUF PORT "sd_dat[2]" IO_TYPE=LVCMOS33 PULLMODE=UP;
-# Companion SPI input, MODE1; constrain for 10 MHz.
-FREQUENCY PORT "gpio[24]" 10.0 MHz;
-FREQUENCY PORT "gpio[11]" 10.0 MHz;
+# Companion SPI input, MODE1 at up to 20 MHz.
+FREQUENCY PORT "gpio[24]" 20.0 MHz;
+FREQUENCY PORT "gpio[11]" 20.0 MHz;
 
 LOCATE COMP "mspi_cs" SITE "N8";
 IOBUF PORT "mspi_cs" IO_TYPE=LVCMOS33 PULLMODE=UP;
@@ -486,6 +486,10 @@ BLOCK PATH TO CELL "companion/rom/ack_sync[0]";
 BLOCK PATH TO CELL "companion/rom/host_reset_sync[0]";
 BLOCK PATH TO CELL "companion_reset_sync[0]";
 BLOCK PATH TO CELL "companion/spi/spi_data_in_readyD[0]";
+# The SPI byte is held until the next complete byte. Its ready flag
+# crosses first, leaving at least one clk_28m cycle before capture.
+MAXDELAY FROM CELL "companion/spi/spi_data_in[*]" TO CELL "companion/spi/spi_in_data[*]" 17.000 NS ;
+MAXDELAY FROM CELL "companion/spi/spi_data_in[*]" TO CELL "companion/spi/spi_target[*]" 17.000 NS ;
 BLOCK PATH TO CELL "osd_reset_sync[0]";
 BLOCK PATH TO CELL "flash_abort_sync[0]";
 BLOCK PATH TO CELL "companion/boot_ready_sync[0]";
@@ -496,8 +500,10 @@ BLOCK PATH TO CELL "flash_reader/ack_sync[0]";
 BLOCK PATH TO CELL "flash_reader/ready_sync[0]";
 BLOCK PATH TO CELL "flash_reader/reset_sync[0]";
 
-# Bundled return data must settle within two system-clock cycles.
-MAXDELAY FROM CELL "flash_reader/held_data*" TO CELL "flash_reader/dout*" 17.0 NS;
+# Both payloads stay stable through the toggle handshake. Override the
+# 4X clock-pair preference only up to the first data capture on clk_sys.
+MULTICYCLE FROM CELL "flash_reader/held_data*" TO CELL "flash_reader/dout*" 2X ;
+MULTICYCLE FROM CELL "companion/rom/word_*" TO CELL "companion/rom/host_*" 2X ;
 
 # Limit routing delay from RTG ACK through the shared TG68K clock enable.
 # Recheck the two synthesized enable net names in TRACE after RTL changes.

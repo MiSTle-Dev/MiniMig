@@ -6,6 +6,7 @@ module flash_startup_tb;
   always #4.375 clk = !clk;
   always #17.5 flash_clk = !flash_clk;
   reg locked = 0, memory_ready = 0;
+  reg ack = 0, takeover = 0, request = 0;
   minimig_icepizero_top dut ();
 
   initial begin
@@ -13,7 +14,11 @@ module flash_startup_tb;
     force dut.clk_28m = flash_clk;
     force dut.pll_locked = locked;
     force dut.virtual_top.reset_out = memory_ready;
-    force dut.rom_override = 1'b0;
+    force dut.host_ack = ack;
+    force dut.rom_override = takeover;
+    force dut.companion_host_req = request;
+    force dut.companion_host_addr = 24'h1e0001;
+    force dut.companion_host_data = 32'h12345678;
 
     repeat (8) @(negedge flash_clk);
     if (dut.companion_reset !== 1'b1 || dut.rom_memory_ready !== 1'b0 ||
@@ -32,7 +37,9 @@ module flash_startup_tb;
     if (dut.rom_memory_ready !== 1'b1 || dut.flash_address !== 23'h200000)
       $fatal(1, "flash boot did not start at the ROM offset");
     wait (dut.flash_host_req === 1'b1);
-    #1;
+    @(negedge clk);
+    if (dut.host_req !== 1'b0) $fatal(1, "flash request bypassed register");
+    @(negedge clk);
     if (dut.host_req !== 1'b1 || dut.host_addr !== 24'h1e0000 || dut.flash_quiescent !== 1'b0)
       $fatal(1, "flash ROM write did not reach the SDRAM host port");
 
@@ -40,13 +47,43 @@ module flash_startup_tb;
     @(negedge clk);
     memory_ready = 0;
     repeat (8) @(negedge flash_clk);
-    if (dut.flash_host_req !== 1'b0 || dut.flash_reader_ready !== 1'b0)
+    if (dut.host_req !== 1'b0 || dut.flash_host_req !== 1'b0 || dut.flash_reader_ready !== 1'b0)
       $fatal(1, "flash boot did not reset with SDRAM");
     memory_ready = 1;
     wait (dut.flash_host_req === 1'b1);
+    @(negedge clk);
+    @(negedge clk);
+    if (dut.host_req !== 1'b1 || dut.host_addr !== 24'h1e0000) $fatal(1, "stale flash request after restart");
+
+    // A pending Companion write must wait for the flash write and its drain.
+    takeover = 1;
+    request = 1;
+    repeat (6) @(negedge clk);
+    if (dut.host_req !== 1'b1 || dut.host_addr !== 24'h1e0000) $fatal(1, "lost flash write");
+    ack = 1;
+    repeat (4) begin
+      @(negedge clk);
+      if (dut.companion_host_ack !== 1'b0 || dut.host_req !== 1'b0) $fatal(1, "flash ACK leaked or retriggered");
+    end
+    ack = 0;
+    wait (dut.flash_quiescent === 1'b1);
+    @(negedge clk);
+    if (dut.host_req !== 1'b0) $fatal(1, "takeover bypassed register");
+    repeat (4) begin
+      @(negedge clk);
+      if (dut.host_req !== 1'b1 || dut.host_addr !== 24'h1e0001 || dut.host_data !== 32'h12345678)
+        $fatal(1, "Companion payload lost or unstable");
+    end
+    ack = 1;
     #1;
-    if (dut.host_addr !== 24'h1e0000) $fatal(1, "flash boot restart used a stale address");
-    $display("PASS flash startup: board reset wiring, SDRAM readiness, ROM host request and restart");
+    if (dut.companion_host_ack !== 1'b1) $fatal(1, "missing Companion ACK");
+    @(negedge clk);
+    request = 0;
+    repeat (4) begin
+      if (dut.host_req !== 1'b0 || dut.companion_host_ack !== 1'b0) $fatal(1, "duplicate Companion write or ACK");
+      @(negedge clk);
+    end
+    $display("PASS flash startup, restart, registered ROM writes, takeover and burst ACK");
     $finish;
   end
   initial begin

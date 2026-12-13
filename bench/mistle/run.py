@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='minimig-mistle-tests-') as work:
       if len(rom) != 2048 or menu.get('version') != version or version in ('', 'unset'):
         raise RuntimeError(f'Invalid Companion ROM or version, expected {version!r}')
   for name in tests:
-    boards = ['icepi-zero', 'icepi-zero-xl'] if name == 'board_options' else ['icepi-zero']
+    boards = ['icepi-zero', 'icepi-zero-xl'] if name in ('flash_startup', 'board_options') else ['icepi-zero']
     for board in boards:
       binary = Path(work) / name
       board_dir = ROOT / 'fpga' / board
@@ -57,5 +57,9 @@ with tempfile.TemporaryDirectory(prefix='minimig-mistle-tests-') as work:
               '-s', name + '_tb', '-o', str(binary), str(ROOT / f'bench/mistle/{name}_tb.sv'),
               *(str(ROOT / f) for f in files[name])], check=True)
       run_dir = {'board_options': board_dir, 'control': work}.get(name, ROOT / 'config')
-      subprocess.run(['vvp', str(binary)], cwd=run_dir, check=True)
+      if name == 'control':
+        for half in (50, 25):
+          subprocess.run(['vvp', str(binary), f'+half={half}'], cwd=run_dir, check=True)
+      else:
+        subprocess.run(['vvp', str(binary)], cwd=run_dir, check=True)
 # vim: ts=2 sw=2 tw=120 et

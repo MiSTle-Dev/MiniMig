@@ -127,9 +127,12 @@ set_false_path -to [get_cells {companion.rom.host_reset_sync[0]}]
 set_false_path -to [get_cells {companion_reset_sync[0]}]
 
 # Companion MODE1 SPI and its first receive synchronizer stage.
-create_clock -name companion_spi -period 100 [get_ports {gpio[24]}]
-create_clock -name companion_spi_alt -period 100 [get_ports {gpio[11]}]
+create_clock -name companion_spi -period 50 [get_ports {gpio[24]}]
+create_clock -name companion_spi_alt -period 50 [get_ports {gpio[11]}]
 set_false_path -to [get_cells {companion.spi.spi_data_in_readyD[0]}]
+# Bound just the held byte into the two ready-qualified destinations.
+set_max_delay 17.0 -from [get_cells {companion.spi.spi_data_in[*]}] -to [get_cells {companion.spi.spi_in_data[*]}]
+set_max_delay 17.0 -from [get_cells {companion.spi.spi_data_in[*]}] -to [get_cells {companion.spi.spi_target[*]}]
 set_false_path -to [get_cells {osd_reset_sync[0]}]
 
 # USRMCLK drives the existing unshifted clk_28m. The reader launches on
@@ -183,6 +186,6 @@ set_false_path -to [get_cells {flash_reader.ack_sync[0]}]
 set_false_path -to [get_cells {flash_reader.ready_sync[0]}]
 set_false_path -to [get_cells {flash_reader.reset_sync[0]}]
 
-# Bundled return data settles before the two-stage ACK reaches its consumer.
-# Use two system cycles, overriding the inherited 28 MHz -> system budget.
-set_max_delay 17.0 -from [get_cells {flash_reader.held_data*}] -to [get_cells {flash_reader.dout*}]
+# Held payloads are captured after a synchronized toggle. Use two clk_sys cycles.
+set_multicycle_path -from [get_cells {flash_reader.held_data*}] -to [get_cells {flash_reader.dout*}] 2
+set_multicycle_path -from [get_cells {companion.rom.word_*}] -to [get_cells {companion.rom.host_*}] 2

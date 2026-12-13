@@ -1,8 +1,15 @@
 `timescale 1ns / 1ps
 module control_tb;
+  // Model the 200 MHz / 7 board clock and individual MCU byte transfers.
+  integer spi_half_ns = 25;
+  integer gap_ns = 100;
+  initial begin
+    if (!$value$plusargs("half=%d", spi_half_ns)) spi_half_ns = 25;
+    if (!$value$plusargs("gap=%d", gap_ns)) gap_ns = 100;
+  end
   reg clk = 0;
-  always #5 clk = ~clk;
-  reg reset = 1;
+  always #17.5 clk = ~clk;
+  reg reset = 0;
   reg csn = 1, sck = 0, din = 0;
   wire dout, start, sys_strobe, hid_strobe, osd_strobe, sd_strobe;
   wire [7:0] data, sys_reply;
@@ -109,22 +116,24 @@ module control_tb;
     end
   task byte_send(input [7:0] value);
     for (integer i = 7; i >= 0; i = i - 1) begin
-      #40;
+      #(spi_half_ns);
       sck = 1;
       din = value[i];
-      #40;
+      #(spi_half_ns);
       sck = 0;
     end
+    #(gap_ns);
   endtask
   task byte_receive(output [7:0] value);
     for (integer i = 7; i >= 0; i = i - 1) begin
-      #40;
+      #(spi_half_ns);
       sck = 1;
       din = 0;
-      #40;
+      #(spi_half_ns);
       value[i] = dout;
       sck = 0;
     end
+    #(gap_ns);
   endtask
   reg [7:0] expected_menu[0:2047];
   reg [7:0] menu_byte;
@@ -140,7 +149,9 @@ module control_tb;
     #100;
   endtask
   initial begin
-    #100;
+    #1;
+    reset = 1;
+    #200;
     reset = 0;
     #100;
     if (memory !== 7'h15 || core_cpu !== 0) $fatal(1, "reset defaults mismatch %h %h", memory, core_cpu);
@@ -162,7 +173,7 @@ module control_tb;
     set_value("Y", 0);
     if (core_cpu[1:0] !== 3 || memory[1:0] !== 3) $fatal(1, "reset-latched config changed live");
     amiga_reset = 1;
-    #40;
+    repeat (4) @(negedge clk);
     if (core_cpu[1:0] !== 0 || memory[1:0] !== 0) $fatal(1, "reset did not apply config");
     set_value("C", 3);
     if (chipset !== 6) $fatal(1, "AGA mapping");

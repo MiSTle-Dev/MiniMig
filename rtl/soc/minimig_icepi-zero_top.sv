@@ -116,9 +116,10 @@ module minimig_icepizero_top #(
   wire [10:0] cfg_osd_addr;
   wire [7:0] cfg_osd_data;
 
-  wire [25:2] host_addr;
-  wire [31:0] host_data;
-  wire host_req, host_ack;
+  reg [25:2] host_addr;
+  reg [31:0] host_data;
+  reg host_req, host_is_companion;
+  wire host_ack;
   wire [25:2] companion_host_addr;
   wire [31:0] companion_host_data;
   wire companion_host_req, companion_host_ack;
@@ -128,10 +129,21 @@ module minimig_icepizero_top #(
   wire flash_host_req;
   (* ASYNC_REG = "TRUE" *) reg [1:0] flash_abort_sync = 0;
   always @(posedge clk_sys) flash_abort_sync <= {flash_abort_sync[0], rom_override};
-  assign host_addr = flash_quiescent ? companion_host_addr : flash_host_addr;
-  assign host_data = flash_quiescent ? companion_host_data : flash_host_data;
-  assign host_req = flash_quiescent ? companion_host_req : flash_host_req;
-  assign companion_host_ack = flash_quiescent && host_ack;
+  // Register each ROM write after selecting its owner. The SDRAM ACK spans
+  // several clocks, so accept a new write only after it has gone low.
+  wire rom_write = flash_quiescent ? companion_host_req : flash_host_req;
+  always @(posedge clk_sys) begin
+    if (!rom_memory_ready || host_ack) begin
+      host_req <= 1'b0;
+    end else if (!host_req && rom_write) begin
+      host_req <= 1'b1;
+      host_is_companion <= flash_quiescent;
+      host_addr <= flash_quiescent ? companion_host_addr : flash_host_addr;
+      host_data <= flash_quiescent ? companion_host_data : flash_host_data;
+    end
+  end
+  wire write_done = rom_memory_ready && host_req && host_ack;
+  assign companion_host_ack = write_done && host_is_companion;
   wire [22:0] flash_address;
   wire [15:0] flash_data;
   wire flash_cs, flash_busy, flash_reader_ready;
@@ -166,7 +178,7 @@ module minimig_icepizero_top #(
       .host_addr(flash_host_addr),
       .host_data(flash_host_data),
       .host_req(flash_host_req),
-      .host_ack(host_ack && !flash_quiescent),
+      .host_ack(write_done && !host_is_companion),
       .ready(flash_ready),
       .quiescent(flash_quiescent)
   );

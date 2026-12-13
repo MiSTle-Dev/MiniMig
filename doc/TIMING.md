@@ -61,6 +61,21 @@ its input shift register captures on rising edges. These are real half-cycle pat
 
 `flash_dspi_reader` bridges system requests to the slower reader using held address/data and a toggle handshake.
 Only the first `req_sync`, `ack_sync`, `ready_sync` and reset-release stages have false-path exceptions. Later
-synchronizer stages remain timed. A 17 ns maximum delay on `held_data -> dout` preserves the return bus's two-system-
-cycle settling requirement instead of inheriting the broader 28 MHz-to-system multicycle. SDC and LPF agree.
+synchronizer stages remain timed. The LPF clock-pair multicycle took precedence over the earlier 17 ns
+MAXDELAY, leaving it with zero scored items. Use register-level 2X constraints for both flash return data
+and the Companion loader's held address and data. Two system clocks give about 17.5 ns. Check the mapped
+endpoints and hold timing after each build. The registered ROM port to SDRAM remains single-cycle.
 The boot sequencer and its sixteen-system-cycle SDRAM drain are unchanged. `mspi_clk_ts` stays a dynamic D12 input.
+
+## Companion SPI
+
+Both GPIO clock inputs are constrained for 20 MHz MODE1. They feed the same internal clock mux.
+Check the combined path count in TRACE. The internal SPI frequency check does not cover the
+turnaround from a received byte to the next MISO bit. The control bench models an extra 100 ns
+between bytes at 10 and 20 MHz. Confirm the gap with the actual MCU and wiring before using burst transfers.
+
+The SPI byte register and ready flag update together on the last falling edge of each byte.
+The byte stays stable until the next complete byte. The 28 MHz logic detects the ready transition
+one local cycle after its first sample, then captures the byte into either `spi_target` or `spi_in_data`.
+A 17 ns maximum delay keeps both buses within half a local cycle. TRACE should score eight paths
+per destination. The first ready stage retains its own exception. The MISO reply path stays separate.
