@@ -229,7 +229,8 @@ static int mcu_image_handler(int index_ext) {
   cnt = 0;
 
   if (index == 0) {
-    printf(YELLOW "%.3fms MCU start image transfer" END "\n", simulation_time * 1000);
+    printf(YELLOW "%.3fms MCU start image chunk (%d bytes)" END "\n", simulation_time * 1000,
+           rom_image_buffer_size);
     tb->mcu_data_start = 1;
     tb->mcu_data_in = 8;
   } else if (index == 1)
@@ -243,7 +244,8 @@ static int mcu_image_handler(int index_ext) {
 
   // done sending data?
   if (rom_image_buffer_index == rom_image_buffer_size) {
-    printf(YELLOW "%.3fms MCU image transfer done" END "\n", simulation_time * 1000);
+    printf(YELLOW "%.3fms MCU image chunk sent (%ld/%d ROM bytes)" END "\n", simulation_time * 1000,
+           ftell(rom_fd[0]), rom_image_len[0]);
     free(rom_image_buffer);
     rom_image_buffer = NULL;
 

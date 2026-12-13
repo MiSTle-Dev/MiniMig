@@ -220,7 +220,7 @@ module minimig_tb (
   assign debug_dtack = core.tg68_dtack;
   assign debug_as = core.tg68_as;
   assign debug_cpu_addr = core.tg68_adr;
-  assign debug_cpu_reset = core.tg68_rst_sync;
+  assign debug_cpu_reset = core.tg68_rstn;
   assign debug_rom = {ram.mem[24'h3c0000], ram.mem[24'h3c0001], ram.mem[24'h3c0002], ram.mem[24'h3c0003]};
   sdr_chip_model #(.CASDELAY(3)) ram (
       .clk(!clk114),

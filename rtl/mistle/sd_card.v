@@ -413,7 +413,7 @@ always @(posedge clk, negedge rstn) begin
 
       // check if refill has been requested and the last byte is being fetched
       if(rom_image_fifo_low && rom_image_fifo_filled) begin
-         $display("sd_card.v: trigger image reload at %0d", rom_image_fifo_fill);
+         $display("sd_card.v: request image FIFO refill with %0d bytes remaining", rom_image_fifo_fill);
          rom_image_trigger_irq <= 1'b1;
          rom_image_fifo_filled <= 1'b0;         
       end

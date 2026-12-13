@@ -40,5 +40,8 @@ the stable 4:1 SDRAM/native ratio; production clock-enable generation is retaine
 vendor primitives with the same port widths, byte lanes and read latency. They do not model physical timing.
 
 Simulation products and compiler caches stay under `sim/build`. Native execution can be much slower than real time.
+ROM uploads use a 512-byte FIFO, refilled when fewer than 256 bytes remain. Repeated image chunk/refill messages
+describe one sequential upload, with cumulative byte progress in the chunk logs. They do not restart the ROM upload.
+The final simulation summary reports `ROM ready=1` once the loader has finished writing the ROM into SDRAM.
 
 Use `BOARD=icepi-zero-xl` with the Makefile to translate the XL CPU datapath/cycle profile instead of Zero.
