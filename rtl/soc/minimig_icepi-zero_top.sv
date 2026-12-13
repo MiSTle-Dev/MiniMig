@@ -39,8 +39,24 @@ module minimig_icepizero_top #(
     inout [27:0] gpio,
     output [3:0] gpdi_dp
 );
+`ifdef MINIMIG_RTG_720P
   localparam RTG_PIXEL_HZ = 66000000;
   localparam RTG_PIXELX5_HZ = 5 * RTG_PIXEL_HZ;
+
+  localparam RTG_FRAME_WIDTH = 1650;
+  localparam RTG_FRAME_HEIGHT = 750;
+  localparam RTG_SCREEN_WIDTH = 1280;
+  localparam RTG_SCREEN_HEIGHT = 720;
+  localparam RTG_HSYNC_PULSE_START = 110;
+  localparam RTG_HSYNC_PULSE_SIZE = 40;
+  localparam RTG_VSYNC_PULSE_START = 5;
+  localparam RTG_VSYNC_PULSE_SIZE = 5;
+  localparam [1:0] RTG_POLARITY_INVERT = 2'b00;
+  localparam RTG_CEA_MODE = 0;
+`else
+  localparam RTG_PIXEL_HZ = 66000000;
+  localparam RTG_PIXELX5_HZ = 5 * RTG_PIXEL_HZ;
+
   localparam RTG_FRAME_WIDTH = 1344;
   localparam RTG_FRAME_HEIGHT = 806;
   localparam RTG_SCREEN_WIDTH = 1024;
@@ -51,6 +67,8 @@ module minimig_icepizero_top #(
   localparam RTG_VSYNC_PULSE_SIZE = 6;
   localparam [1:0] RTG_POLARITY_INVERT = 2'b11;
   localparam RTG_CEA_MODE = 0;
+`endif
+
   wire [15:0] audio_l;
   wire [15:0] audio_r;
   wire audio_tick;
@@ -252,8 +270,6 @@ module minimig_icepizero_top #(
       .cfg_osd_we(cfg_osd_we),
       .cfg_osd_addr(cfg_osd_addr),
       .cfg_osd_data(cfg_osd_data),
-
-
 
       .joy_swap(joy_swap),
       .joystick0(joy0),
