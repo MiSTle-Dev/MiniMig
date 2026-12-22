@@ -477,7 +477,7 @@ MULTICYCLE FROM CELL "companion/rom/word_*" TO CELL "companion/rom/host_*" 2X ;
 # Limit routing delay from RTG ACK through the shared TG68K clock enable.
 # Recheck the two synthesized enable net names in TRACE after RTL changes.
 MAXDELAY NET "virtual_top/tg68k/rtg_reg_ack_d" 1.000 NS ;
-MAXDELAY NET "virtual_top/tg68k/un28_clkena" 2.500 NS ;
+MAXDELAY NET "virtual_top/tg68k/un32_clkena" 2.500 NS ;
 MAXDELAY NET "virtual_top/tg68k/pf68K_Kernel_inst/un3_clkena_in" 2.000 NS ;
 
 # MC68881 on clk_28m, see rtl/fpu/tg68k_fpu_sync.sv.
