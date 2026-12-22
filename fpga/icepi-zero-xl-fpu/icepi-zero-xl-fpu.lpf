@@ -483,13 +483,14 @@ MAXDELAY NET "virtual_top/tg68k/pf68K_Kernel_inst/un3_clkena_in" 2.000 NS ;
 # MC68881 on clk_28m, see rtl/fpu/tg68k_fpu_sync.sv.
 # The CPU waits for the clk_28m edge while it serves the FPU, so data has a
 # full clk_28m period. Handshake flags have two clk_sys periods. These limits
-# state the real budgets instead of the general cross-clock preferences.
-MAXDELAY FROM CELL "virtual_top/tg68k/fpu/toggle28" TO CELL "virtual_top/tg68k/fpu/toggle_a" 8.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/fpu/ce28" 17.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/fpu/ack_pending" 26.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/fpu/ce28" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 17.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/fpu/ack28" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 17.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/fpu/reset28" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 17.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 34.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/cp_rdata*" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 25.000 NS ;
-MAXDELAY FROM CELL "virtual_top/tg68k/fpu/sequencer/*" TO CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" 34.000 NS ;
+# state the real budgets in clk_sys periods. They must be MULTICYCLE, because
+# TRACE prefers the general cross-clock MULTICYCLE over a MAXDELAY.
+MULTICYCLE FROM CELL "virtual_top/tg68k/fpu/toggle28" TO CELL "virtual_top/tg68k/fpu/toggle_a" 1X_DEST ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/fpu/ce28" 2X_DEST ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/fpu/ack_pending" 3X_DEST ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/fpu/ce28" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 2X_SOURCE ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/fpu/ack28" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 2X_SOURCE ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/fpu/reset28" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 2X_SOURCE ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 4X_SOURCE ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/cp_rdata*" TO CELL "virtual_top/tg68k/fpu/sequencer/*" 3X_SOURCE ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/fpu/sequencer/*" TO CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" 4X_DEST ;
