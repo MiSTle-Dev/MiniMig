@@ -16,7 +16,10 @@ Install Lattice Diamond 3.14, `diamondc`, `grc`, and Python 3. Initialize the TG
 git submodule update --init --recursive
 make zero
 make xl
+make xl-fpu
 ```
+
+`make xl-fpu` builds the Zero XL core with an [MC68881 FPU](rtl/fpu/README.md) for the 68020 CPU settings.
 
 Each build generates its compressed Companion menu from `config/amiga.xml`, then builds its own board project.
 Builds do not program the board. Bitstreams, resource reports and timing reports are in each board's

@@ -13,7 +13,7 @@ SIM = ROOT / 'sim'
 BUILD = SIM / 'build'
 parser = argparse.ArgumentParser()
 parser.add_argument('-j', type=int, default=4)
-parser.add_argument('--board', choices=('icepi-zero', 'icepi-zero-xl'), default='icepi-zero')
+parser.add_argument('--board', choices=('icepi-zero', 'icepi-zero-xl', 'icepi-zero-xl-fpu'), default='icepi-zero')
 args = parser.parse_args()
 BUILD.mkdir(exist_ok=True)
 os.environ.setdefault("CCACHE_DIR", str(BUILD / ".ccache"))
@@ -21,8 +21,11 @@ os.environ.setdefault("CCACHE_DIR", str(BUILD / ".ccache"))
 def run(*command, **kwargs):
   subprocess.run([str(x) for x in command], cwd=ROOT, check=True, **kwargs)
 
-sources = [f'fpga/{args.board}/board_config.vhd', 'rtl/tg68k/TG68K_Pack.vhd', 'rtl/tg68k/TG68K_ALU.vhd',
-     'rtl/tg68k/TG68KdotC_Kernel.vhd', 'rtl/soc/TG68K.vhd', 'rtl/audio/audiofilter.vhd', 'rtl/audio/AudioMix.vhd']
+# The FPU build replaces the CPU sources with versions that have a coprocessor interface.
+cpu = 'rtl/fpu' if args.board.endswith('-fpu') else 'rtl/tg68k'
+wrapper = 'rtl/fpu/TG68K.vhd' if args.board.endswith('-fpu') else 'rtl/soc/TG68K.vhd'
+sources = [f'fpga/{args.board}/board_config.vhd', f'{cpu}/TG68K_Pack.vhd', 'rtl/tg68k/TG68K_ALU.vhd',
+     f'{cpu}/TG68KdotC_Kernel.vhd', wrapper, 'rtl/audio/audiofilter.vhd', 'rtl/audio/AudioMix.vhd']
 run('ghdl', '-a', '--std=08', '-fsynopsys', f'--workdir={BUILD}', *sources)
 for entity in ('TG68K', 'audiofilter', 'AudioMix'):
   options = ['-ghavertg=1', '-ghavec2p=1', '-ghavecart=0', '-ghaveaudio=0', '-ghaveamigahost=0',
