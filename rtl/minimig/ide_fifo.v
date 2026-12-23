@@ -18,9 +18,11 @@ module ide_fifo
 );
 
 // local signals and registers
-reg   [15:0] mem [4095:0]; /* synthesis syn_ramstyle="block_ram"*/ // 16 bit wide fifo memory
-reg   [12:0] inptr;        // fifo input pointer
-reg   [12:0] outptr;       // fifo output pointer
+reg   [15:0] mem [8191:0]; /* synthesis syn_ramstyle="block_ram"*/ // 16 bit wide fifo memory
+// The extra wrap bit distinguishes a full 32-sector block from an empty FIFO.
+reg   [13:0] inptr;        // fifo input pointer
+reg   [13:0] outptr;       // fifo output pointer
+wire  [13:0] packet_words = {1'b0, packet_count};
 wire         empty_rd;     // fifo empty flag (set immediately after reading the last word)
 reg          empty_wr;     // fifo empty flag (set one clock after writting the empty fifo)
 reg          rd_old;
@@ -41,12 +43,12 @@ always @(posedge clk)
 always @(posedge clk)
 	if (clk_en) begin
 		if (wr)
-			mem[inptr[11:0]] <= data_in;
+			mem[inptr[12:0]] <= data_in;
 	end
 
 always @(posedge clk)
 	if (clk_en && !rd) // AMR - Hold output until rd is released
-		data_out <= mem[outptr[11:0]];
+		data_out <= mem[outptr[12:0]];
 
 // fifo write pointer control
 always @(posedge clk)
@@ -84,10 +86,10 @@ assign empty = empty_rd | empty_wr;
 // this signal is activated when 512th byte is written to the empty fifo
 // then it's deactivated when 512th byte is read from the fifo (hysteresis)
 // special handlig of packet commands
-assign full = (inptr[12:8] != outptr[12:8] && !packet_in && !packet_out) ||
-              (packet_in && inptr == packet_count && inptr != outptr) ||
-              (packet_out && inptr == packet_count /*&& inptr != outptr*/);
-assign packet_in_last = packet_in && inptr == packet_count && inptr == outptr && inptr != 0;
+assign full = (inptr[13:8] != outptr[13:8] && !packet_in && !packet_out) ||
+              (packet_in && inptr == packet_words && inptr != outptr) ||
+              (packet_out && inptr == packet_words /*&& inptr != outptr*/);
+assign packet_in_last = packet_in && inptr == packet_words && inptr == outptr && inptr != 0;
 
 assign last_out = outptr[7:0] == 8'hFF ? 1'b1 : 1'b0;
 assign last_in  = inptr [7:0] == 8'hFF ? 1'b1 : 1'b0;

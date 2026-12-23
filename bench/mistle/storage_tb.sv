@@ -57,8 +57,8 @@ module storage_tb;
   reg busy = 0, done = 0, sd_error = 0, strobe = 0;
   reg [8:0] byte_addr = 0;
   reg [7:0] read_data = 0;
-  // The guest needs 16 * 256 * 7 clocks to drain a full READ MULTIPLE block.
-  localparam integer TIMEOUT_CYCLES = 40000;
+  // The guest needs 32 * 256 * 7 clocks to drain a full READ MULTIPLE block.
+  localparam integer TIMEOUT_CYCLES = 80000;
   sdc_controller #(
       .TIMEOUT_CYCLES(TIMEOUT_CYCLES)
   ) dut (
@@ -211,8 +211,8 @@ module storage_tb;
   task await_drq;
     integer timeout;
     timeout = 0;
-    // DRQ for a full block follows all 16 simulated SD reads and FIFO fills.
-    while (!drq && timeout < 100000) begin
+    // DRQ for a full block follows all 32 simulated SD reads and FIFO fills.
+    while (!drq && timeout < 200000) begin
       tick(1);
       timeout = timeout + 1;
     end
@@ -243,6 +243,7 @@ module storage_tb;
     @(negedge clk);
     hwr = 0;
     lwr = 0;
+    address = 7;  // A concurrent controller FIFO read must be independent of the guest bus.
     tick(2);
   endtask
   task read_sector(input integer slot, input [31:0] lba);
@@ -264,6 +265,57 @@ module storage_tb;
     end
     if (timeout == 30000) $fatal(1, "idle timeout state=%0d meta=%h", dut.state, metadata);
     tick(4);
+  endtask
+  task check_multiple_read(input integer drive, block_size, total);
+    integer start_requests;
+    start_requests = requests;
+    issue(8'hc4, drive, 20, total);
+    for (integer sec = 0; sec < total; sec = sec + 1) begin
+      if (sec % block_size == 0) begin
+        await_drq;
+        if (requests != start_requests + (sec + block_size < total ? sec + block_size : total))
+          $fatal(1, "wrong read block size at sector %0d", sec);
+      end else if (!drq) $fatal(1, "DRQ dropped inside read block at sector %0d", sec);
+      read_sector(4 + drive, 20 + sec);
+      if ((sec == total - 1 || (sec + 1) % block_size == 0) && drq)
+        $fatal(1, "DRQ still asserted after read block at sector %0d", sec);
+    end
+    idle;
+    if (backend.error || requests != start_requests + total) $fatal(1, "multiple read failed");
+  endtask
+  task check_multiple_write(input integer drive, block_size, total);
+    integer start_requests;
+    start_requests = requests;
+    issue(8'hc5, drive, 200, total);
+    fork
+      begin
+        // Stream a complete block without waiting for individual SD writes.
+        for (integer sec = 0; sec < total; sec = sec + 1) begin
+          if (sec % block_size == 0) begin
+            await_drq;
+            if (requests != start_requests + sec || busy) $fatal(1, "early write block at sector %0d", sec);
+          end
+          for (integer i = 0; i < 256; i = i + 1) begin
+            if (!drq) $fatal(1, "DRQ dropped inside write block at sector %0d word %0d", sec, i);
+            write_word({sec[7:0], i[7:0]});
+          end
+          if ((sec == total - 1 || (sec + 1) % block_size == 0) && drq)
+            $fatal(1, "DRQ still asserted after write block at sector %0d", sec);
+        end
+      end
+      begin
+        for (integer sec = 0; sec < total; sec = sec + 1) begin
+          @(posedge done);
+          if (!active_write || selected != 4 + drive || active_sector != 200 + sec)
+            $fatal(1, "wrong multiple write target at sector %0d", sec);
+          for (integer i = 0; i < 256; i = i + 1)
+            if (written[2*i] !== sec[7:0] || written[2*i+1] !== i[7:0])
+              $fatal(1, "multiple write payload at sector %0d word %0d", sec, i);
+        end
+      end
+    join
+    idle;
+    if (backend.error || requests != start_requests + total) $fatal(1, "multiple write failed");
   endtask
   task check_reset_status(input [7:0] expected);
     @(negedge clk);
@@ -333,7 +385,7 @@ module storage_tb;
         1, 54: expected = cylinders;
         3, 55: expected = heads;
         6, 56: expected = sectors;
-        47: expected = 16'h8010;
+        47: expected = 16'h8020;
         57, 60: expected = capacity[15:0];
         58, 61: expected = {3'b0, capacity[28:16]};
         59: expected = multi == 0 ? 0 : 16'h0100 | multi;
@@ -432,29 +484,20 @@ module storage_tb;
     read_sector(5, 16);
     read_sector(5, 17);
     idle;
-    // No SET MULTIPLE MODE yet. Fill the entire FIFO, then transfer a short final block.
-    before_requests = requests;
-    issue(8'hc4, 0, 20, 17);
-    await_drq;
-    if (requests != before_requests + 16) $fatal(1, "wrong default read block size");
-    for (integer sec = 20; sec < 37; sec = sec + 1) read_sector(4, sec);
-    idle;
-    if (backend.error || requests != before_requests + 17) $fatal(1, "default multiple read failed");
-    issue(8'hc5, 1, 200, 17);
-    for (integer sec = 0; sec < 17; sec = sec + 1) begin
-      await_drq;
-      for (integer i = 0; i < 256; i = i + 1) write_word({sec[7:0], i[7:0]});
-      wait (done);
-      if (!active_write || selected != 5 || active_sector != 200 + sec) $fatal(1, "wrong multiple write target");
-      for (integer i = 0; i < 256; i = i + 1)
-        if (written[2*i] !== sec[7:0] || written[2*i+1] !== i[7:0]) $fatal(1, "default multiple write payload");
-    end
-    idle;
-    if (backend.error) $fatal(1, "default multiple write failed");
-    // Do not advertise or accept a block larger than the FIFO.
+    // The default is 16 sectors, even though IDENTIFY advertises 32.
+    check_multiple_read(0, 16, 17);
+    check_multiple_write(1, 16, 17);
     issue(8'hc6, 0, 0, 32);
     idle;
-    if (!backend.error || dut.multiple[0] !== 16) $fatal(1, "32-sector multiple mode accepted");
+    if (backend.error) $fatal(1, "32-sector multiple mode rejected");
+    check_identify(0, 411648, 64, 2, 11, 32);
+    check_identify(1, 1000, 64, 4, 17, 16);
+    issue(8'hc6, 0, 0, 64);
+    idle;
+    if (!backend.error || dut.multiple[0] !== 32) $fatal(1, "oversize setting changed mode");
+    // Wrap the FIFO twice, then transfer a one-sector final block.
+    check_multiple_read(0, 32, 65);
+    check_multiple_write(0, 32, 65);
     issue(8'hc6, 0, 0, 0);
     idle;
     check_identify(0, 411648, 64, 2, 11, 0);
@@ -471,11 +514,7 @@ module storage_tb;
     issue(8'hc6, 0, 0, 3);
     idle;
     if (dut.multiple[0] != 2 || !backend.error) $fatal(1, "invalid multiple setting changed mode");
-    issue(8'hc4, 0, 20, 3);
-    read_sector(4, 20);
-    read_sector(4, 21);
-    read_sector(4, 22);
-    idle;
+    check_multiple_read(0, 2, 3);
     issue(8'h30, 1, 99, 1);
     await_drq;
     for (integer i = 0; i < 256; i = i + 1) write_word({i[7:0], ~i[7:0]});
@@ -483,13 +522,7 @@ module storage_tb;
     for (integer i = 0; i < 256; i = i + 1)
     if (written[2*i] !== i[7:0] || written[2*i+1] !== ~i[7:0])
       $fatal(1, "write byte order at %0d %h %h", i, written[2*i], written[2*i+1]);
-    issue(8'hc5, 0, 200, 3);
-    await_drq;
-    for (integer sec = 0; sec < 3; sec = sec + 1)
-    for (integer i = 0; i < 256; i = i + 1) write_word({sec[7:0], i[7:0]});
-    idle;
-    for (integer i = 0; i < 256; i = i + 1)
-    if (written[2*i] !== 8'd2 || written[2*i+1] !== i[7:0]) $fatal(1, "multiple write lost payload %0d", i);
+    check_multiple_write(0, 2, 3);
     // Replacing drive 1 restores its default without changing drive 0.
     issue(8'hc6, 1, 0, 4);
     idle;
@@ -712,16 +745,22 @@ module storage_tb;
     check_identify(0, 5000, 64, 2, 11, 16);
     check_identify(1, 6000, 64, 4, 17, 16);
 
-    // Warm reset retains media and restores the default multiple mode.
-    issue(8'hc6, 1, 0, 8);
+    // Warm reset cancels a partial write block, retains media and restores the default mode.
+    issue(8'hc6, 1, 0, 32);
     idle;
-    check_identify(1, 6000, 64, 4, 17, 8);
+    check_identify(1, 6000, 64, 4, 17, 32);
+    before_requests = requests;
+    issue(8'hc5, 1, 200, 32);
+    await_drq;
+    for (integer i = 0; i < 384; i = i + 1) write_word(i);
+    if (!drq) $fatal(1, "partial write block lost DRQ");
     @(negedge clk);
     amiga_reset = 1;
     tick(4);
     @(negedge clk);
     amiga_reset = 0;
     check_reset_status(8'h40);
+    if (drq || dat_req || requests != before_requests) $fatal(1, "partial write survived reset");
     check_identify(1, 6000, 64, 4, 17, 16);
     // Reset on the commit cycle must not discard the result or repeat either read.
     before_requests = requests;

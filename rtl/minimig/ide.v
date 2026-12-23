@@ -117,6 +117,8 @@ reg		pio_out;    // pio out command type is being processed
 reg		error;      // error status (command processing failed)
 reg		read_mult;  // READ MULTIPLE command in progress
 reg		read_mult_ready;
+reg		write_mult;
+reg [5:0] write_block_left;
 
 reg   [1:0] dev;  // drive select (Primary/Secondary, Master/Slave)
 wire 	bsy;        // busy
@@ -268,7 +270,7 @@ assign tfr_in =  (packet_in_last && !busy) ? 8'h03: (bsy || hdd_wr) ? hdd_data_o
  * Bit 8 retains its existing secondary-channel meaning. */
 assign command_metadata = {command_generation, busy, dev[1], tfr[7]};
 assign hdd_data_in = hdd_addr == 7 ? {command_generation, busy, dev[1], tfr[7]} :
-                     tfr_sel==0 ? fifo_data_out : {7'h0, dev[1], tfr_out};
+                     hdd_addr == 0 ? fifo_data_out : {7'h0, dev[1], tfr_out};
 
 // Reset already clears busy and selects the master locally. Restore the
 // matching drive/head byte through the same single task file write port.
@@ -305,6 +307,7 @@ always @(posedge clk)
 	end
 
 // status register (write only from SPI host)
+// 13:8 - sectors in the next WRITE MULTIPLE block
 // 7 - busy status (write zero to finish command processing: allow host access to task file registers)
 // 6 - abort: discard pending FIFO data and clear PIO/packet state
 // 5 - advance packet state
@@ -383,6 +386,20 @@ always @(posedge clk)
 		end
 	end
 
+// The guest writes a complete block under one DRQ. The SD controller can
+// drain individual sectors concurrently, independently of the guest address.
+always @(posedge clk)
+	if (clk_en) begin
+		if (reset || transport_abort || sel_command) begin
+			write_mult <= 0;
+			write_block_left <= 0;
+		end else if (hdd_status_wr) begin
+			write_mult <= |hdd_data_out[13:8];
+			write_block_left <= hdd_data_out[13:8];
+		end else if (sector_count_dec_out && write_block_left != 0)
+			write_block_left <= write_block_left - 1'b1;
+	end
+
 // pio in command type
 always @(posedge clk)
 	if (clk_en) begin
@@ -419,7 +436,8 @@ always @(posedge clk)
 			                packet_state == PACKET_WAITCMD ? PACKET_PROCESSCMD : packet_state;
 	end
 
-assign drq = (read_mult_ready & pio_in & read_mult) | (fifo_full & pio_in & ~read_mult) | (~fifo_full & pio_out & (sector_count != 0 || packet_out)); // HDD data request status bit
+wire write_ready = write_mult ? write_block_left != 0 : ~fifo_full & (sector_count != 0 || packet_out);
+assign drq = (read_mult_ready & pio_in & read_mult) | (fifo_full & pio_in & ~read_mult) | (write_ready & pio_out);
 
 // error status
 always @(posedge clk)

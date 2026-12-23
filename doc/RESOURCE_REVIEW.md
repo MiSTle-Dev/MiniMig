@@ -136,6 +136,8 @@ priority over probe completion, failure and timeout in the validity registers.
 
 Cold reset clears validity without writing the RAM. Amiga reset retains mounted geometry. Both resets restore
 16-sector multiple mode on both drives. Image insertion restores it only on the affected drive.
+The current per-drive settings use six bits each to support 32-sector blocks. The IDE FIFO grew from
+8 KiB to 16 KiB after the inventory above. The additional EBR usage has yet to be measured.
 The first RDSK signature establishes drive presence even if the geometry fields truncate
 to zero. The parser uses NanoMig's field widths, and the 29-bit count preserves the full LBA28 image boundary.
 No EBR or new staging registers were added. This replaces the previous roughly 120 mapped payload

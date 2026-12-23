@@ -96,8 +96,9 @@ to the start of the image. HDF files can range from 512 bytes to 128 GiB. The co
 512-byte sectors and ignores any trailing bytes.
 CD-ROM, raw-card/partition mounting and synthetic RDB creation are unsupported.
 
-ATA multiple mode starts at 16 sectors per block (8 KiB) after reset or image insertion. This is also the
-maximum block size. The guest can select a smaller block size or disable multiple mode separately for each drive.
+ATA multiple mode defaults to 16 sectors per block (8 KiB) after reset or image insertion. IDENTIFY reports
+a maximum of 32 sectors (16 KiB) in word 47 and the current setting in word 59. The guest can select
+1, 2, 4, 8, 16 or 32 sectors per block or disable multiple mode separately for each drive.
 
 ### Kickstart and core settings
 
