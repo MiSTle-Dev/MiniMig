@@ -566,19 +566,25 @@ module storage_tb;
     check_rdb_search(1000, 16, 16, 0);
     check_rdb_search(3, 3, 3, 0);
     check_rdb_search(1, 0, 1, 1);
-    // Unvalidated high geometry bits must not alias into the narrowed RAM fields.
-    rdb_heads[1] = 16'h0104;
-    check_rdb_search(3000, 0, 1, 0);
-    before_requests = requests;
-    issue(8'hec, 1, 0, 1);
-    idle;
-    if (!backend.error || requests != before_requests) $fatal(1, "invalid geometry exposed stale payload");
-    rdb_heads[1] = 4;
+    // NanoMig takes the low 5 head bits and low 8 sector bits from the first RDSK.
+    rdb_heads[1] = 16'h0131;
     rdb_sectors[1] = 16'h0111;
-    mount_image(1, 512 * 3000);
-    probe_done(1);
-    if (dut.present[1] !== 0) $fatal(1, "oversized RDB sectors accepted");
-    rdb_sectors[1] = 17;
+    check_rdb_search(3000, 0, 1, 1);
+    check_identify(1, 3000, 64, 17, 17, 0);
+    // A 1.8 GiB image with unusable CHS still exposes the full image through LBA.
+    rdb_cylinders[1] = 0;
+    rdb_heads[1] = 32;
+    rdb_sectors[1] = 256;
+    check_rdb_search(3774464, 0, 1, 1);
+    check_identify(1, 3774464, 0, 0, 0, 0);
+    issue(8'h20, 1, 3774463, 1);
+    read_sector(5, 3774463);
+    idle;
+    if (active_sector !== 3774463) $fatal(1, "truncated last LBA with zero CHS");
+    before_requests = requests;
+    issue(8'h20, 1, 3774463, 2);
+    idle;
+    if (!backend.error || requests != before_requests) $fatal(1, "image end crossing accepted with zero CHS");
     reject_image(0);
     reject_image(511);
     reject_image(513);
@@ -599,7 +605,7 @@ module storage_tb;
     idle;
     if (!backend.error || requests != before_requests) $fatal(1, "LBA28 end crossing accepted");
 
-    // Maximum accepted CHS fields still use the complete validated geometry.
+    // Exercise the last addressable head and sector with a full 16-bit cylinder count.
     reg_write(2, 1);
     reg_write(3, 255);
     reg_write(4, 8'hfe);

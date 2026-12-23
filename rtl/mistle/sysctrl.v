@@ -131,7 +131,7 @@ module sysctrl #(
       system_slowmem <= 2'd1;
       system_fastmem <= 2'd1;
       system_turbo <= 3'b000;
-      system_ide_enable <= 1'b0;
+      system_ide_enable <= 1'b1;
       system_joy_swap <= 1'b1;
       system_volume <= 3'b010;
       system_stereo_mix <= 1'b1;

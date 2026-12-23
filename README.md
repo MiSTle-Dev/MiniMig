@@ -88,10 +88,12 @@ The hotkey can be changed in Companion firmware configuration. Save/reload uses 
 The FPGA supplies the menu from `config/amiga.xml`, using the existing Companion XML control types.
 Its compressed payload has a dedicated 2048-byte EBR; changes are generated with `make menu` and included in FPGA builds.
 
-Enable **Storage → IDE** to use whole-disk HDFs. The core searches **sectors 0–15** for the first `RDSK` header
-and uses its geometry. Guest sector 0 always maps to the start of the image. HDF files must be a whole number of
-512-byte sectors and fit within LBA28 addressing. CD-ROM, raw-card/partition mounting and synthetic RDB creation
-are unsupported.
+**Storage → IDE** defaults to enabled. If a saved configuration disables IDE, enable it and save the setting.
+The core searches **sectors 0–15** of a whole-disk HDF for the first `RDSK` header. Like NanoMig, it uses the low
+16 bits of the cylinder count, 5 bits of the head count and 8 bits of the sectors per track. Unusual geometry
+does not prevent detection, though software using CHS still needs usable geometry. Guest sector 0 always maps
+to the start of the image. HDF files must contain whole 512-byte sectors and fit within LBA28 addressing.
+CD-ROM, raw-card/partition mounting and synthetic RDB creation are unsupported.
 
 ### Kickstart and core settings
 

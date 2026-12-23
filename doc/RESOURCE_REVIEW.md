@@ -124,7 +124,7 @@ assuming register removal means LUT savings.
 Heads and sectors are already pruned to five/eight bits per drive by synthesis. Those upper declaration bits are
 not additional savings. A sector-capacity count supporting a full LBA28 image requires **29 bits**, not 28. The
 current mapped capacity has 31 bits per drive; explicit safe narrowing would remove at most four more registers
-across both drives. Do not narrow unvalidated RDB fields before checking their upper bits.
+across both drives.
 
 #### Implemented capacity/geometry cleanup
 
@@ -136,13 +136,14 @@ probe; a simultaneous probe completion for the other drive waits for the write p
 priority over probe completion, failure and timeout in the validity registers.
 
 Cold reset clears validity without writing the RAM. Amiga reset retains mounted geometry and clears the separate
-multiple-mode registers. Parsed RDB fields remain wide until validation, and a 29-bit count preserves the full LBA28
-image boundary. No EBR or new staging registers were added. This replaces the previous roughly 120 mapped payload
+multiple-mode registers. The first RDSK signature establishes drive presence even if the geometry fields truncate
+to zero. The parser uses NanoMig's field widths, and the 29-bit count preserves the full LBA28 image boundary.
+No EBR or new staging registers were added. This replaces the previous roughly 120 mapped payload
 registers with 116 logical RAM bits; actual FF/LUT savings and distributed RAM mapping remain unmeasured because FPGA
 builds are paused.
 
 The storage regression covers unknown RAM before mounting, retained RAM after cold reset, warm reset including the
-probe-commit cycle, remount during transfer and commit, another drive mounting during commit, invalid RDB high bits,
+probe-commit cycle, remount during transfer and commit, another drive mounting during commit, truncated RDB geometry,
 invalid image sizes, maximum geometry, maximum LBA28 capacity and end-crossing rejection, alongside the existing IDE,
 CHS, multiple-mode, write-payload, transport-arbitration and error tests.
 

@@ -29,9 +29,9 @@ with 11 address bits. The generator rejects compressed payloads exceeding that c
 | a | Autofire | 0=off, 1=fast, 2=medium, 3=slow |
 | H / N | Video offsets | Existing byte-value setting protocol; defaults 166 / 47 |
 
-CPU type, chipset and RAM configuration latch during Amiga reset; turbo/overclock remain live controls.
-Cold defaults match the stable IcePi profile: CPU 68000, OCS, 1 MiB chip, 512 KiB slow, 2 MiB fast, turbo off,
-overclock off and IDE disabled. Unsupported NanoMig data-cache controls are omitted.
+CPU type, chipset, RAM and IDE configuration latch during Amiga reset. Turbo and overclock remain live controls.
+The core defaults to a 68000, OCS, 1 MiB chip, 512 KiB slow and 2 MiB fast RAM, with turbo and overclock off.
+IDE defaults to enabled unless a saved configuration overrides it. Unsupported NanoMig data-cache controls are omitted.
 
 An existing NanoMig `amiga.ini` may contain CPU value 2 meaning 68020; here 2 explicitly means 68EC020.
 Re-select and save the CPU mode after migration. Fast RAM value 3 means the stable core's `Maximum`, not a fixed 8 MiB.

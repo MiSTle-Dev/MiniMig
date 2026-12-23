@@ -83,6 +83,7 @@ module control_tb;
   );
   reg amiga_reset = 1;
   wire [3:0] core_cpu;
+  wire [2:0] core_ide;
   wire [6:0] memory;
   wire core_overclock, key_disable;
   userio_config config_latch (
@@ -100,6 +101,7 @@ module control_tb;
       .cfg_reset(system_reset),
       .cfg_osd_enable(enabled),
       .cpu_config(core_cpu),
+      .ide_config0(core_ide),
       .memory_config(memory),
       .overclock(core_overclock),
       .key_disable(key_disable),
@@ -155,6 +157,7 @@ module control_tb;
     reset = 0;
     #100;
     if (memory !== 7'h15 || core_cpu !== 0) $fatal(1, "reset defaults mismatch %h %h", memory, core_cpu);
+    if (core_ide !== 3'b111) $fatal(1, "IDE disabled by default");
     for (integer i = 0; i < 4; i = i + 1) begin
       set_value("T", i);
       if (core_cpu[1:0] !== i[1:0]) $fatal(1, "CPU encoding %0d %h", i, core_cpu);
@@ -169,12 +172,17 @@ module control_tb;
     set_value("X", 2);
     if (memory !== 7'h3b) $fatal(1, "memory encoding %h", memory);
     amiga_reset = 0;
+    set_value("I", 0);
+    if (core_ide !== 3'b111) $fatal(1, "IDE changed before reset");
     set_value("T", 0);
     set_value("Y", 0);
     if (core_cpu[1:0] !== 3 || memory[1:0] !== 3) $fatal(1, "reset-latched config changed live");
     amiga_reset = 1;
     repeat (4) @(negedge clk);
     if (core_cpu[1:0] !== 0 || memory[1:0] !== 0) $fatal(1, "reset did not apply config");
+    if (core_ide !== 3'b110) $fatal(1, "IDE disable ignored");
+    set_value("I", 1);
+    if (core_ide !== 3'b111) $fatal(1, "IDE enable ignored");
     set_value("C", 3);
     if (chipset !== 6) $fatal(1, "AGA mapping");
     // Removed settings remain ignored even when sent by an old saved configuration.

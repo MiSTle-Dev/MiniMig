@@ -72,7 +72,9 @@ module sdc_controller #(
   reg [15:0] fifo_word;
   reg [15:0] identify_word;
   reg rdb_match;
-  reg [15:0] parsed_cylinders, parsed_heads, parsed_sectors;
+  reg [15:0] parsed_cylinders;
+  reg [4:0] parsed_heads;
+  reg [7:0] parsed_sectors;
   reg sector_request;
   reg sector_write;
   reg request_complete;
@@ -173,9 +175,8 @@ module sdc_controller #(
   // at the image size for short images, or when the low nibble wraps.
   wire [3:0] next_probe_sector = lba[3:0] + 4'd1;
   wire probe_more = !rdb_match && next_probe_sector != 0 && {25'b0, next_probe_sector} != capacity;
-  wire valid_geometry = rdb_match && parsed_heads != 0 && parsed_heads <= 16 &&
-                        parsed_sectors != 0 && parsed_sectors <= 255 && parsed_cylinders != 0;
-  wire probe_commit = state == PROBE_FINISH && valid_geometry && !mount_event && !amiga_reset && !timed_out;
+  // Match NanoMig: RDSK establishes presence even when the stored CHS fields truncate to zero.
+  wire probe_commit = state == PROBE_FINISH && rdb_match && !mount_event && !amiga_reset && !timed_out;
   // sd_card emits a one-hot image_mounted pulse with one shared image_size payload.
   // Mounts win over probes; a probe for the other drive waits until this port is free.
   always @(posedge clk) begin
@@ -183,7 +184,7 @@ module sdc_controller #(
       if (mount_event)
         media_info[image_mounted[5]] <= {image_size[37:9], 29'b0};
       else if (probe_commit)
-        media_info[active_drive] <= {capacity, parsed_cylinders, parsed_heads[4:0], parsed_sectors[7:0]};
+        media_info[active_drive] <= {capacity, parsed_cylinders, parsed_heads, parsed_sectors};
     end
   end
   assign hdd_wr = state == ERROR_REG && !cancelled;
@@ -472,10 +473,8 @@ module sdc_controller #(
             3:  rdb_match <= rdb_match && buffer_read == "K";
             66: parsed_cylinders[15:8] <= buffer_read;
             67: parsed_cylinders[7:0] <= buffer_read;
-            70: parsed_sectors[15:8] <= buffer_read;
-            71: parsed_sectors[7:0] <= buffer_read;
-            74: parsed_heads[15:8] <= buffer_read;
-            75: parsed_heads[7:0] <= buffer_read;
+            71: parsed_sectors <= buffer_read;
+            75: parsed_heads <= buffer_read[4:0];
           endcase
           buffer_addr <= buffer_addr + 1'b1;
           state <= buffer_addr == 75 ? PROBE_FINISH : PROBE_GAP;
