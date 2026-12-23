@@ -10,7 +10,7 @@ python3 bench/mistle/run.py control kickstart
 - `board_options_tb.sv` checks both board defaults, USB ROM loading and joystick mapping, reset, HDMI audio saturation
   and RTG raster selection through the board and virtual tops. It injects decoded button states and PCM samples.
 - `storage_tb.sv` connects the extracted/adapted sector controller to the production stable IDE and FIFO RTL. It checks
-  RDB discovery in sectors 0–15, short images, restart on reset or replacement, and unchanged guest LBA mapping.
+  RDB discovery in sectors 0–15, short images, probing during Amiga reset, restart on replacement and LBA mapping.
   It also checks both drive geometries, exact capacity, last-sector access, bounds rejection, CHS increment,
   multiple-mode configuration/read/write, payload byte order, floppy/HDD ownership, media replacement/ejection,
   command-generation cancellation, reset recovery, zero-count 256-sector reads, and native write errors. It races

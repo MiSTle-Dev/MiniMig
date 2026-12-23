@@ -181,6 +181,7 @@ module storage_tb;
     if (fdc_done) fdc_completions = fdc_completions + 1;
     if (dut.owner == 1 && strobe) hdd_bytes = hdd_bytes + 1;
     if (hd_write && $isunknown(hd_out)) $fatal(1, "unknown data reached IDE FIFO");
+    if (amiga_reset && (|sd_rd[3:0] || |sd_wr)) $fatal(1, "guest SD request during reset");
     if (amiga_reset && (hd_write || hd_status || hd_wr || hd_read)) $fatal(1, "stale service during reset");
   end
   task tick(input integer cycles);
@@ -659,7 +660,8 @@ module storage_tb;
     amiga_reset = 0;
     check_reset_status(8'h40);
     check_identify(1, 6000, 64, 4, 17, 0);
-    // Reset on a later probe must restart the search at sector zero.
+    // Reset on the commit cycle must not discard the result or repeat either read.
+    before_requests = requests;
     rdb_sector[1] = 1;
     mount_image(1, 512 * 7000);
     wait (dut.state == dut.PROBE_FINISH && active_sector == 1);
@@ -667,11 +669,24 @@ module storage_tb;
     amiga_reset = 1;
     tick(4);
     @(negedge clk);
-    before_requests = requests;
+    if (!dut.present[1] || !dut.examined[1]) $fatal(1, "reset blocked RDB commit");
     amiga_reset = 0;
-    probe_done(1);
-    if (requests != before_requests + 2) $fatal(1, "reset did not restart RDB search");
+    idle;
+    if (requests != before_requests + 2) $fatal(1, "reset repeated RDB search");
     check_identify(1, 7000, 64, 4, 17, 0);
+    // Mount while reset is held. A stale floppy request must not block or interrupt the probe.
+    @(negedge clk);
+    amiga_reset = 1;
+    fdc_rd = 1;
+    before_requests = requests;
+    mount_image(1, 512 * 7500);
+    probe_done(1);
+    if (dut.present[1] !== 1 || requests != before_requests + 2 || active_sector != 1)
+      $fatal(1, "failed to probe during reset");
+    @(negedge clk);
+    fdc_rd = 0;
+    amiga_reset = 0;
+    check_identify(1, 7500, 64, 4, 17, 0);
     rdb_sector[1] = 0;
 
     // Cold reset invalidates retained RAM; commands cannot use it before a new mount/probe.

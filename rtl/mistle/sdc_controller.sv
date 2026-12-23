@@ -107,7 +107,9 @@ module sdc_controller #(
   wire timed_out = {6'b0, timer} == TIMEOUT_CYCLES;
   // A grant can wait for Companion translation. Withdraw the request if its client
   // cancels before acceptance. Once busy has been seen, keep ownership until done.
-  wire hdd_pending = sector_request && !amiga_reset && (state == PROBE_WAIT || live_command) &&
+  // RDB probes can run during Amiga reset. Guest IDE and floppy requests cannot.
+  wire fdc_requested = !amiga_reset && (|fdc_rd || |fdc_wr);
+  wire hdd_pending = sector_request && (state == PROBE_WAIT || !cancelled) &&
                      !image_mounted[{2'b10, active_drive}] && !timed_out;
   wire fdc_pending = !amiga_reset && (|(selected_rd[3:0] & fdc_rd) || |(selected_wr[3:0] & fdc_wr));
   wire request_pending = selected_hdd ? hdd_pending : fdc_pending;
@@ -136,15 +138,15 @@ module sdc_controller #(
     end else if (owner == OWN_IDLE) begin
       selected_rd <= 0;
       selected_wr <= 0;
-      if (!sd_busy && !amiga_reset) begin
-        if (hdd_pending && (!(|fdc_rd || |fdc_wr) || !transport_turn)) begin
+      if (!sd_busy) begin
+        if (hdd_pending && (!fdc_requested || !transport_turn)) begin
           owner <= OWN_HDD;
           selected_sector <= lba;
           selected_rd <= sector_write ? 8'b0 : (active_drive ? 8'h20 : 8'h10);
           selected_wr <= sector_write ? (active_drive ? 8'h20 : 8'h10) : 8'b0;
           transport_started <= 0;
           transport_turn <= 1;
-        end else if (|fdc_rd || |fdc_wr) begin
+        end else if (fdc_requested) begin
           owner <= OWN_FDC;
           selected_sector <= fdc_sector;
           // A single drive owns each transaction, including contradictory/multiple requests.
@@ -176,7 +178,7 @@ module sdc_controller #(
   wire [3:0] next_probe_sector = lba[3:0] + 4'd1;
   wire probe_more = !rdb_match && next_probe_sector != 0 && {25'b0, next_probe_sector} != capacity;
   // Match NanoMig: RDSK establishes presence even when the stored CHS fields truncate to zero.
-  wire probe_commit = state == PROBE_FINISH && rdb_match && !mount_event && !amiga_reset && !timed_out;
+  wire probe_commit = state == PROBE_FINISH && rdb_match && !mount_event && !timed_out;
   // sd_card emits a one-hot image_mounted pulse with one shared image_size payload.
   // Mounts win over probes; a probe for the other drive waits until this port is free.
   always @(posedge clk) begin
@@ -264,12 +266,12 @@ module sdc_controller #(
 
       case (state)
         IDLE: begin
-          if (!amiga_reset && !mount_event && owner == OWN_IDLE && !sd_busy) begin
+          if (!mount_event && owner == OWN_IDLE && !sd_busy) begin
             if ((mounted & ~examined) != 0) begin
               active_drive <= mounted[0] && !examined[0] ? 0 : 1;
               lba <= 0;
               state <= PROBE_START;
-            end else if (hdd_cmd_req) begin
+            end else if (!amiga_reset && hdd_cmd_req) begin
               generation <= hdd_metadata[15:10];
               active_drive <= 0;  // drive selection is captured with taskfile register 6
               word_index <= 1;
@@ -480,7 +482,7 @@ module sdc_controller #(
           state <= buffer_addr == 75 ? PROBE_FINISH : PROBE_GAP;
         end
         PROBE_FINISH: begin
-          if (!mount_event && !amiga_reset) begin
+          if (!mount_event) begin
             if (probe_more) begin
               lba <= lba + 1'b1;
               state <= PROBE_START;
@@ -508,10 +510,6 @@ module sdc_controller #(
         sector_request <= 0;
       end
       if (image_mounted[{2'b10, active_drive}] && state >= PROBE_START && state <= PROBE_FINISH) begin
-        state <= IDLE;
-        sector_request <= 0;
-      end
-      if (amiga_reset) begin
         state <= IDLE;
         sector_request <= 0;
       end
