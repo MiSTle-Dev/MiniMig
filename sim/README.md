@@ -46,3 +46,4 @@ describe one sequential upload, with cumulative byte progress in the chunk logs.
 The final simulation summary reports `ROM ready=1` once the loader has finished writing the ROM into SDRAM.
 
 Use `BOARD=icepi-zero-xl` with the Makefile to translate the XL CPU datapath/cycle profile instead of Zero.
+`BOARD=icepi-zero-xl-fpu` adds the MC68881.
