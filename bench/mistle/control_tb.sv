@@ -156,7 +156,8 @@ module control_tb;
     #200;
     reset = 0;
     #100;
-    if (memory !== 7'h15 || core_cpu !== 0) $fatal(1, "reset defaults mismatch %h %h", memory, core_cpu);
+    if (memory !== 7'h37 || core_cpu !== 4'h3 || chipset !== 3'd6 || overclock !== 1'b0 || core_overclock !== 1'b0)
+      $fatal(1, "wrong reset defaults for 68020, AGA, RAM, turbo or overclock");
     if (core_ide !== 3'b111) $fatal(1, "IDE disabled by default");
     for (integer i = 0; i < 4; i = i + 1) begin
       set_value("T", i);
@@ -167,6 +168,9 @@ module control_tb;
     if (core_overclock) $fatal(1, "overclock with partial turbo");
     set_value("Z", 3);
     if (!core_overclock) $fatal(1, "overclock missing");
+    set_value("Q", 1);
+    set_value("Y", 1);
+    if (memory !== 7'h15) $fatal(1, "RAM settings did not override defaults");
     set_value("Q", 3);
     set_value("Y", 3);
     set_value("X", 2);
@@ -183,6 +187,8 @@ module control_tb;
     if (core_ide !== 3'b110) $fatal(1, "IDE disable ignored");
     set_value("I", 1);
     if (core_ide !== 3'b111) $fatal(1, "IDE enable ignored");
+    set_value("C", 0);
+    if (chipset !== 0) $fatal(1, "OCS mapping");
     set_value("C", 3);
     if (chipset !== 6) $fatal(1, "AGA mapping");
     // Removed settings remain ignored even when sent by an old saved configuration.

@@ -61,11 +61,10 @@ contains most packet bits, so the design should shift/reuse storage rather than 
 Keep the command identifier needed for response checking and preserve the seven CRC bits' exact transmit order.
 This is a stronger logic target than allocating RAM for a tiny serial command.
 
-The board fixes `CLK_DIV=2`, with slow divider 144 and terminal clock count 289. Its active clock counter only needs
-nine bits, while the mapped implementation retains the 18-bit `clkcnt`. A parameterized bound covering all existing
-three-bit divider settings needs ten bits. Preserve divider-change boundaries and initialization/first-edge behavior;
-replacing the reset-time `18'h3ffff` sentinel requires a deliberate startup-state rewrite. The 16-bit precount must
-still accommodate 64,000; do not shrink it to the command's 48-bit length.
+Both boards use NanoMig's `CLK_DIV=0`. The 28.57 MHz input produces a 14.29 MHz transfer clock and a 292 kHz
+initialization clock with slow divider 48. The maximum terminal count is 97, so the parameterized `clkcnt` uses
+seven bits. Preserve the divider-change boundary and the all-ones startup sentinel. The separate 16-bit precount
+still needs to accommodate 64,000.
 
 In `sd_rw.v`, CRC transmission uses `data_crc[i][15-ridx[3:0]]` on four lanes. Shift the four CRC registers while
 transmitting, using a constant output tap, once their accumulated values are no longer needed. This can remove four

@@ -87,9 +87,9 @@ int main(int argc, char **argv) {
   tb->clk114 = 0;
   tb->por = 1;
   tb->reset = 1;
-  tb->memory_config = std::getenv("MEMORY") ? std::strtoul(std::getenv("MEMORY"), nullptr, 0) : 0x15;
-  tb->cpu_config = std::getenv("CPU") ? std::strtoul(std::getenv("CPU"), nullptr, 0) : 0;
-  tb->chipset_config = std::getenv("CHIPSET") ? std::strtoul(std::getenv("CHIPSET"), nullptr, 0) : 0;
+  tb->memory_config = std::getenv("MEMORY") ? std::strtoul(std::getenv("MEMORY"), nullptr, 0) : 0x37;
+  tb->cpu_config = std::getenv("CPU") ? std::strtoul(std::getenv("CPU"), nullptr, 0) : 3;
+  tb->chipset_config = std::getenv("CHIPSET") ? std::strtoul(std::getenv("CHIPSET"), nullptr, 0) : 0x18;
   tb->floppy_config = 0x5;
   tb->ide_config = (file_image[4] || file_image[5]) ? 7 : 0;
   tb->kms_data = 0;

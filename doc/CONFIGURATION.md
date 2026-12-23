@@ -30,7 +30,7 @@ with 11 address bits. The generator rejects compressed payloads exceeding that c
 | H / N | Video offsets | Existing byte-value setting protocol; defaults 166 / 47 |
 
 CPU type, chipset, RAM and IDE configuration latch during Amiga reset. Turbo and overclock remain live controls.
-The core defaults to a 68000, OCS, 1 MiB chip, 512 KiB slow and 2 MiB fast RAM, with turbo and overclock off.
+The core defaults to a 68020, AGA, 2 MiB chip RAM, 512 KiB slow RAM and `Maximum` fast RAM. Turbo and overclock are off.
 IDE defaults to enabled unless a saved configuration overrides it. Unsupported NanoMig data-cache controls are omitted.
 
 An existing NanoMig `amiga.ini` may contain CPU value 2 meaning 68020; here 2 explicitly means 68EC020.

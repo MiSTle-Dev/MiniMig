@@ -108,9 +108,10 @@ Companion and its OSD remain available while the Amiga is reset.
 The earlier 114 MHz flash implementation failed the first hardware test. The 28 MHz revision passes pin-level
 simulation and has been confirmed working on hardware.
 
-CPU choices are 68000, 68010, 68EC020 and 68020. Turbo chip/Kickstart settings and overclock remain separate;
-overclock is effective only with both turbo settings enabled. Fast RAM retains the stable core's `Maximum`
-autoconfiguration behavior. See [configuration mappings](doc/CONFIGURATION.md).
+The default configuration uses a 68020, AGA, 2 MiB chip RAM, 512 KiB slow RAM and `Maximum` fast RAM.
+Turbo and overclock default to off. Saved settings override these defaults.
+The menu also offers 68000, 68010 and 68EC020. Overclock is effective only with both turbo settings enabled.
+Fast RAM retains the stable core's `Maximum` autoconfiguration behavior. See [configuration mappings](doc/CONFIGURATION.md).
 
 The local USB joystick host defaults to on for Zero XL and off for Zero. Override the board-top
 `USB_JOYSTICKS` parameter to change this. One 60 MHz host handles both ports. Companion handles keyboard and mouse input.

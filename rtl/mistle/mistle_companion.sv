@@ -159,7 +159,7 @@ module mistle_companion (
   wire [2:0] rom_selected;
   wire [7:0] rom_data;
   sd_card #(
-      .CLK_DIV(3'd2),
+      .CLK_DIV(3'd0),  // NanoMig IcePi setting, SD clock runs at half the board's 28 MHz clock.
       .IMAGE_FIFO_BITS(9)
   ) card (
       .clk(clk),

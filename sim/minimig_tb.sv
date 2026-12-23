@@ -68,6 +68,7 @@ module minimig_tb (
       .amiga(amiga_key)
   );
   sd_card #(
+      .CLK_DIV(3'd0),
       .SIMULATE(1),
       .IMAGE_FIFO_BITS(9)
   ) card (

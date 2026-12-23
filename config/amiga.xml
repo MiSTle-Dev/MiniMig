@@ -25,19 +25,19 @@
     <fileselector label="Floppy DF0:" ext="adf" index="0" />
     <cfgselector label="Config" ext="amiga.ini" default="amiga.ini"/>
     <menu label="System">
-      <list label="CPU:" id="T" default="0" action="reset">
+      <list label="CPU:" id="T" default="3" action="reset">
         <listentry label="68000" value="0" />
         <listentry label="68010" value="1" />
         <listentry label="68EC020" value="2" />
         <listentry label="68020" value="3" />
       </list>
-      <list label="Chipset:" id="C" default="0" action="reset">
+      <list label="Chipset:" id="C" default="3" action="reset">
         <listentry label="OCS-A500" value="0" />
         <listentry label="OCS-A1000" value="1" />
         <listentry label="ECS" value="2" />
         <listentry label="AGA" value="3" />
       </list>
-      <list label="Chipmem:" id="Y" default="1" action="reset">
+      <list label="Chipmem:" id="Y" default="3" action="reset">
         <listentry label="512kB" value="0" />
         <listentry label="1MB" value="1" />
         <listentry label="1.5MB" value="2" />
@@ -49,7 +49,7 @@
         <listentry label="1MB" value="2" />
         <listentry label="1.5MB" value="3" />
       </list>
-      <list label="Fastmem:" id="Q" default="1" action="reset">
+      <list label="Fastmem:" id="Q" default="3" action="reset">
         <listentry label="None" value="0" />
         <listentry label="2MB" value="1" />
         <listentry label="4MB" value="2" />
