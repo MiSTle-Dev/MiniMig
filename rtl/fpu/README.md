@@ -24,3 +24,12 @@ Check them in the timing report after renaming anything in this directory.
 make sim BOARD=icepi-zero-xl-fpu
 make smoke BOARD=icepi-zero-xl-fpu
 ```
+
+## Status
+
+Built with Diamond 3.14 (81% LUT4, 93% slices) and tested on an IcePi Zero XL on 2026-12-23. AmigaOS 3.2.3 runs,
+XSysInfo 0.12.0 reports a 68881 at 13.09 MHz with 0.41 MFLOPS, and AIBB 6.5 completes its BeachBall test in
+31.15 seconds. No long-term stability test has been recorded.
+
+The build does not meet timing, and neither does the Zero XL build without the FPU. The tested bitstream uses placement
+seed 2: `clk_28m` reaches 28.18 of 28.6 MHz, limited by paths inside the FPU. All limits between CPU and FPU are met.
