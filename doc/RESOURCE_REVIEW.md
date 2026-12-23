@@ -61,11 +61,10 @@ contains most packet bits, so the design should shift/reuse storage rather than 
 Keep the command identifier needed for response checking and preserve the seven CRC bits' exact transmit order.
 This is a stronger logic target than allocating RAM for a tiny serial command.
 
-The board fixes `CLK_DIV=2`, with slow divider 144 and terminal clock count 289. Its active clock counter only needs
-nine bits, while the mapped implementation retains the 18-bit `clkcnt`. A parameterized bound covering all existing
-three-bit divider settings needs ten bits. Preserve divider-change boundaries and initialization/first-edge behavior;
-replacing the reset-time `18'h3ffff` sentinel requires a deliberate startup-state rewrite. The 16-bit precount must
-still accommodate 64,000; do not shrink it to the command's 48-bit length.
+Both boards use NanoMig's `CLK_DIV=0`. The 28.57 MHz input produces a 14.29 MHz transfer clock and a 292 kHz
+initialization clock with slow divider 48. The maximum terminal count is 97, so the parameterized `clkcnt` uses
+seven bits. Preserve the divider-change boundary and the all-ones startup sentinel. The separate 16-bit precount
+still needs to accommodate 64,000.
 
 In `sd_rw.v`, CRC transmission uses `data_crc[i][15-ridx[3:0]]` on four lanes. Shift the four CRC registers while
 transmitting, using a constant output tap, once their accumulated values are no longer needed. This can remove four
@@ -124,7 +123,7 @@ assuming register removal means LUT savings.
 Heads and sectors are already pruned to five/eight bits per drive by synthesis. Those upper declaration bits are
 not additional savings. A sector-capacity count supporting a full LBA28 image requires **29 bits**, not 28. The
 current mapped capacity has 31 bits per drive; explicit safe narrowing would remove at most four more registers
-across both drives. Do not narrow unvalidated RDB fields before checking their upper bits.
+across both drives.
 
 #### Implemented capacity/geometry cleanup
 
@@ -135,14 +134,18 @@ mount initialization and successful RDB probe commits; the active drive has an a
 probe; a simultaneous probe completion for the other drive waits for the write port. Remount invalidation also has
 priority over probe completion, failure and timeout in the validity registers.
 
-Cold reset clears validity without writing the RAM. Amiga reset retains mounted geometry and clears the separate
-multiple-mode registers. Parsed RDB fields remain wide until validation, and a 29-bit count preserves the full LBA28
-image boundary. No EBR or new staging registers were added. This replaces the previous roughly 120 mapped payload
+Cold reset clears validity without writing the RAM. Amiga reset retains mounted geometry. Both resets restore
+16-sector multiple mode on both drives. Image insertion restores it only on the affected drive.
+The current per-drive settings use six bits each to support 32-sector blocks. The IDE FIFO grew from
+8 KiB to 16 KiB after the inventory above. The additional EBR usage has yet to be measured.
+The first RDSK signature establishes drive presence even if the geometry fields truncate
+to zero. The parser uses NanoMig's field widths, and the 29-bit count preserves the full LBA28 image boundary.
+No EBR or new staging registers were added. This replaces the previous roughly 120 mapped payload
 registers with 116 logical RAM bits; actual FF/LUT savings and distributed RAM mapping remain unmeasured because FPGA
 builds are paused.
 
 The storage regression covers unknown RAM before mounting, retained RAM after cold reset, warm reset including the
-probe-commit cycle, remount during transfer and commit, another drive mounting during commit, invalid RDB high bits,
+probe-commit cycle, remount during transfer and commit, another drive mounting during commit, truncated RDB geometry,
 invalid image sizes, maximum geometry, maximum LBA28 capacity and end-crossing rejection, alongside the existing IDE,
 CHS, multiple-mode, write-payload, transport-arbitration and error tests.
 

@@ -44,6 +44,11 @@ with tempfile.TemporaryDirectory(prefix='minimig-mistle-tests-') as work:
       menu = ET.fromstring(gzip.decompress(rom))
       if len(rom) != 2048 or menu.get('version') != version or version in ('', 'unset'):
         raise RuntimeError(f'Invalid Companion ROM or version, expected {version!r}')
+      defaults = {'T': '3', 'C': '3', 'Y': '3', 'X': '1', 'Q': '3', 'Z': '0', 'O': '0', 'I': '1'}
+      for setting, value in defaults.items():
+        entry = menu.find(f".//list[@id='{setting}']")
+        if entry is None or entry.get('default') != value:
+          raise RuntimeError(f'Expected Companion menu default {setting}={value}')
   for name in tests:
     boards = ['icepi-zero', 'icepi-zero-xl'] if name in ('flash_startup', 'board_options') else ['icepi-zero']
     for board in boards:

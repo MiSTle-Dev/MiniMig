@@ -91,10 +91,17 @@ The hotkey can be changed in Companion firmware configuration. Save/reload uses 
 The FPGA supplies the menu from `config/amiga.xml`, using the existing Companion XML control types.
 Its compressed payload has a dedicated 2048-byte EBR; changes are generated with `make menu` and included in FPGA builds.
 
-Enable **Storage → IDE** to use whole-disk HDFs. The core searches **sectors 0–15** for the first `RDSK` header
-and uses its geometry. Guest sector 0 always maps to the start of the image. HDF files must be a whole number of
-512-byte sectors and fit within LBA28 addressing. CD-ROM, raw-card/partition mounting and synthetic RDB creation
-are unsupported.
+**Storage → IDE** defaults to enabled. If a saved configuration disables IDE, enable it and save the setting.
+The core searches **sectors 0–15** of a whole-disk HDF for the first `RDSK` header. Like NanoMig, it uses the low
+16 bits of the cylinder count, 5 bits of the head count and 8 bits of the sectors per track. Unusual geometry
+does not prevent detection, though software using CHS still needs usable geometry. Guest sector 0 always maps
+to the start of the image. HDF files can range from 512 bytes to 128 GiB. The core exposes only complete
+512-byte sectors and ignores any trailing bytes.
+CD-ROM, raw-card/partition mounting and synthetic RDB creation are unsupported.
+
+ATA multiple mode defaults to 16 sectors per block (8 KiB) after reset or image insertion. IDENTIFY reports
+a maximum of 32 sectors (16 KiB) in word 47 and the current setting in word 59. The guest can select
+1, 2, 4, 8, 16 or 32 sectors per block or disable multiple mode separately for each drive.
 
 ### Kickstart and core settings
 
@@ -109,9 +116,10 @@ Companion and its OSD remain available while the Amiga is reset.
 The earlier 114 MHz flash implementation failed the first hardware test. The 28 MHz revision passes pin-level
 simulation and has been confirmed working on hardware.
 
-CPU choices are 68000, 68010, 68EC020 and 68020. Turbo chip/Kickstart settings and overclock remain separate;
-overclock is effective only with both turbo settings enabled. Fast RAM retains the stable core's `Maximum`
-autoconfiguration behavior. See [configuration mappings](doc/CONFIGURATION.md).
+The default configuration uses a 68020, AGA, 2 MiB chip RAM, 512 KiB slow RAM and `Maximum` fast RAM.
+Turbo and overclock default to off. Saved settings override these defaults.
+The menu also offers 68000, 68010 and 68EC020. Overclock is effective only with both turbo settings enabled.
+Fast RAM retains the stable core's `Maximum` autoconfiguration behavior. See [configuration mappings](doc/CONFIGURATION.md).
 
 The local USB joystick host defaults to on for Zero XL and off for Zero. Override the board-top
 `USB_JOYSTICKS` parameter to change this. One 60 MHz host handles both ports. Companion handles keyboard and mouse input.

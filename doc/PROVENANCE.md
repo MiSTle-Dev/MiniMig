@@ -17,7 +17,8 @@ the sector-based Paula floppy backend, u8g2 rendering, and the simulator's SD/Co
 `rtl/mistle/sdc_controller.sv` extracts and adapts the image/IDE service role embedded in NanoMig's `src/nanomig.v`:
 media mount/RDB geometry, IDENTIFY, sector read/write scheduling, management/FIFO byte conversion and floppy/HDD sharing.
 It uses the stable MiniMig HDD service interface, not NanoMig's incompatible management-register interface.
-The stable `ide.v` gains a read-only command metadata output for cancellation checks; its FIFO and guest interface remain.
+The MiniMig `ide.v` provides command metadata for cancellation checks and uses status bits 13–8 to track the
+guest's WRITE MULTIPLE block while the controller drains individual sectors. The FIFO holds 32 sectors.
 
 The new controller fixes per-drive geometry/initialization, exact-capacity bounds, transfer ownership and cancellation.
 It adds no storage formats, CD-ROM handling or fallback CHS division. One shared synchronous sector RAM maps to an EBR.

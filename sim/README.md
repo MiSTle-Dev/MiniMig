@@ -31,7 +31,8 @@ Options for `sim/build/minimig-sim`:
 - `--screenshot FILE.ppm`: save the final native video frame.
 
 Environment variables `CPU`, `CHIPSET` and `MEMORY` accept the stable core's numeric configuration bitfields.
-Default CPU is 68000, chipset OCS, memory `$15`. Disk-image changes are not written back.
+The defaults are 68020 with turbo off (`CPU=3`), AGA PAL (`CHIPSET=0x18`) and 2 MiB chip RAM, 512 KiB slow RAM
+and maximum fast RAM (`MEMORY=0x37`). Disk-image changes are not written back.
 
 The wrapper retains NanoMig's direct Companion byte interface for the SD model; it does not simulate an RP2040 CPU.
 Real Companion SPI dispatch is covered separately by `bench/mistle/control_tb.sv`.

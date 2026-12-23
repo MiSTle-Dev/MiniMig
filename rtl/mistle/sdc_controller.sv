@@ -53,13 +53,16 @@ module sdc_controller #(
   wire [15:0] cylinders = active_info[28:13];
   wire [4:0] heads = active_info[12:8];
   wire [7:0] sectors = active_info[7:0];
-  reg [4:0] multiple[0:1];
+  // The 16 KiB IDE FIFO holds one full 32-sector READ MULTIPLE block.
+  localparam [7:0] MAX_MULTIPLE = 8'd32;
+  localparam [5:0] DEFAULT_MULTIPLE = 6'd16;
+  reg [5:0] multiple[0:1];
   reg [5:0] generation;
   reg [7:0] taskfile[1:7];
   reg [31:0] lba;
   reg [8:0] remaining;
-  reg [4:0] block_left;
-  reg [4:0] block_size;
+  reg [5:0] block_left;
+  reg [5:0] block_size;
   reg writing;
   reg [7:0] command;
   reg [7:0] error_code;
@@ -72,7 +75,9 @@ module sdc_controller #(
   reg [15:0] fifo_word;
   reg [15:0] identify_word;
   reg rdb_match;
-  reg [15:0] parsed_cylinders, parsed_heads, parsed_sectors;
+  reg [15:0] parsed_cylinders;
+  reg [4:0] parsed_heads;
+  reg [7:0] parsed_sectors;
   reg sector_request;
   reg sector_write;
   reg request_complete;
@@ -105,7 +110,9 @@ module sdc_controller #(
   wire timed_out = {6'b0, timer} == TIMEOUT_CYCLES;
   // A grant can wait for Companion translation. Withdraw the request if its client
   // cancels before acceptance. Once busy has been seen, keep ownership until done.
-  wire hdd_pending = sector_request && !amiga_reset && (state == PROBE_WAIT || live_command) &&
+  // RDB probes can run during Amiga reset. Guest IDE and floppy requests cannot.
+  wire fdc_requested = !amiga_reset && (|fdc_rd || |fdc_wr);
+  wire hdd_pending = sector_request && (state == PROBE_WAIT || !cancelled) &&
                      !image_mounted[{2'b10, active_drive}] && !timed_out;
   wire fdc_pending = !amiga_reset && (|(selected_rd[3:0] & fdc_rd) || |(selected_wr[3:0] & fdc_wr));
   wire request_pending = selected_hdd ? hdd_pending : fdc_pending;
@@ -134,15 +141,15 @@ module sdc_controller #(
     end else if (owner == OWN_IDLE) begin
       selected_rd <= 0;
       selected_wr <= 0;
-      if (!sd_busy && !amiga_reset) begin
-        if (hdd_pending && (!(|fdc_rd || |fdc_wr) || !transport_turn)) begin
+      if (!sd_busy) begin
+        if (hdd_pending && (!fdc_requested || !transport_turn)) begin
           owner <= OWN_HDD;
           selected_sector <= lba;
           selected_rd <= sector_write ? 8'b0 : (active_drive ? 8'h20 : 8'h10);
           selected_wr <= sector_write ? (active_drive ? 8'h20 : 8'h10) : 8'b0;
           transport_started <= 0;
           transport_turn <= 1;
-        end else if (|fdc_rd || |fdc_wr) begin
+        end else if (fdc_requested) begin
           owner <= OWN_FDC;
           selected_sector <= fdc_sector;
           // A single drive owns each transaction, including contradictory/multiple requests.
@@ -173,9 +180,8 @@ module sdc_controller #(
   // at the image size for short images, or when the low nibble wraps.
   wire [3:0] next_probe_sector = lba[3:0] + 4'd1;
   wire probe_more = !rdb_match && next_probe_sector != 0 && {25'b0, next_probe_sector} != capacity;
-  wire valid_geometry = rdb_match && parsed_heads != 0 && parsed_heads <= 16 &&
-                        parsed_sectors != 0 && parsed_sectors <= 255 && parsed_cylinders != 0;
-  wire probe_commit = state == PROBE_FINISH && valid_geometry && !mount_event && !amiga_reset && !timed_out;
+  // Match NanoMig: RDSK establishes presence even when the stored CHS fields truncate to zero.
+  wire probe_commit = state == PROBE_FINISH && rdb_match && !mount_event && !timed_out;
   // sd_card emits a one-hot image_mounted pulse with one shared image_size payload.
   // Mounts win over probes; a probe for the other drive waits until this port is free.
   always @(posedge clk) begin
@@ -183,7 +189,7 @@ module sdc_controller #(
       if (mount_event)
         media_info[image_mounted[5]] <= {image_size[37:9], 29'b0};
       else if (probe_commit)
-        media_info[active_drive] <= {capacity, parsed_cylinders, parsed_heads[4:0], parsed_sectors[7:0]};
+        media_info[active_drive] <= {capacity, parsed_cylinders, parsed_heads, parsed_sectors};
     end
   end
   assign hdd_wr = state == ERROR_REG && !cancelled;
@@ -195,7 +201,10 @@ module sdc_controller #(
     hdd_addr = 7;
     hdd_data_out = 0;
     if (state == GET_REGS) hdd_addr = word_index[2:0];
-    if (state == STATUS) hdd_data_out = {8'b0, status_value};
+    if (state == STATUS) begin
+      hdd_data_out[7:0] = status_value;
+      if (command == 8'hc5 && after_status == WAIT_WRITE) hdd_data_out[13:8] = block_left;
+    end
     if (state == ERROR_REG) begin
       hdd_addr = 1;
       hdd_data_out = {8'b0, error_code};
@@ -216,7 +225,7 @@ module sdc_controller #(
       1: identify_native = cylinders;
       3: identify_native = {11'b0, heads};
       6: identify_native = {8'b0, sectors};
-      47: identify_native = 16'h8010;
+      47: identify_native = {8'h80, MAX_MULTIPLE};
       49: identify_native = 16'h0200;
       53: identify_native = 16'h0001;
       54: identify_native = cylinders;
@@ -224,7 +233,7 @@ module sdc_controller #(
       56: identify_native = {8'b0, sectors};
       57: identify_native = capacity[15:0];
       58: identify_native = {3'b0, capacity[28:16]};
-      59: identify_native = {7'b0, multiple[active_drive] != 0, 3'b0, multiple[active_drive]};
+      59: identify_native = {7'b0, multiple[active_drive] != 0, 2'b0, multiple[active_drive]};
       60: identify_native = capacity[15:0];
       61: identify_native = {3'b0, capacity[28:16]};
       27: identify_native = "Mi";
@@ -241,6 +250,11 @@ module sdc_controller #(
     (({taskfile[5], taskfile[4]} * heads + taskfile[6][3:0]) *
       sectors + {24'b0, taskfile[3]} - 1'b1);
   wire [8:0] task_count = taskfile[2] == 0 ? 9'd256 : {1'b0, taskfile[2]};
+  wire [5:0] task_block_size = (taskfile[7] == 8'hc4 || taskfile[7] == 8'hc5) ? multiple[active_drive] : 6'd1;
+  function automatic [5:0] block_length(input [8:0] count, input [5:0] size);
+    block_length = count < {3'b0, size} ? count[5:0] : size;
+  endfunction
+
   integer drive;
   always @(posedge clk) begin
     if (reset) begin
@@ -253,7 +267,7 @@ module sdc_controller #(
       sector_request <= 0;
       timer <= 0;
       for (drive = 0; drive < 2; drive = drive + 1) begin
-        multiple[drive] <= 0;
+        multiple[drive] <= DEFAULT_MULTIPLE;
       end
     end else begin
       if (owner == OWN_HDD && sd_busy) sector_request <= 0;
@@ -263,12 +277,12 @@ module sdc_controller #(
 
       case (state)
         IDLE: begin
-          if (!amiga_reset && !mount_event && owner == OWN_IDLE && !sd_busy) begin
+          if (!mount_event && owner == OWN_IDLE && !sd_busy) begin
             if ((mounted & ~examined) != 0) begin
               active_drive <= mounted[0] && !examined[0] ? 0 : 1;
               lba <= 0;
               state <= PROBE_START;
-            end else if (hdd_cmd_req) begin
+            end else if (!amiga_reset && hdd_cmd_req) begin
               generation <= hdd_metadata[15:10];
               active_drive <= 0;  // drive selection is captured with taskfile register 6
               word_index <= 1;
@@ -287,9 +301,8 @@ module sdc_controller #(
           command <= taskfile[7];
           lba <= task_lba;
           remaining <= task_count;
-          block_size <= taskfile[7] == 8'hc4 || taskfile[7] == 8'hc5 ? multiple[active_drive] : 1;
-          block_left <= taskfile[7] == 8'hc4 || taskfile[7] == 8'hc5 ?
-                        (task_count < multiple[active_drive] ? task_count[4:0] : multiple[active_drive]) : 1;
+          block_size <= task_block_size;
+          block_left <= block_length(task_count, task_block_size);
           error_code <= 8'h04;  // ABRT for unsupported commands or invalid multiple mode.
           status_value <= 8'hd1;
           after_status <= IDLE;
@@ -310,14 +323,14 @@ module sdc_controller #(
               end
               8'hc6: begin
                 if (taskfile[2] == 0 || taskfile[2] == 1 || taskfile[2] == 2 ||
-                    taskfile[2] == 4 || taskfile[2] == 8 || taskfile[2] == 16) begin
-                  multiple[active_drive] <= taskfile[2][4:0];
+                    taskfile[2] == 4 || taskfile[2] == 8 || taskfile[2] == 16 || taskfile[2] == MAX_MULTIPLE) begin
+                  multiple[active_drive] <= taskfile[2][5:0];
                   status_value <= 8'h90;
                   state <= STATUS;
                 end
               end
               8'h20, 8'h21, 8'h30, 8'h31, 8'hc4, 8'hc5: begin
-                if ((taskfile[7] != 8'hc4 && taskfile[7] != 8'hc5) || multiple[active_drive] != 0) begin
+                if (task_block_size != 0) begin
                   if (task_lba < {3'b0, capacity} && task_count <= {3'b0, capacity} - task_lba &&
                       (taskfile[6][6] || (taskfile[3] != 0 && taskfile[3] <= sectors &&
                        {1'b0, taskfile[6][3:0]} < heads))) begin
@@ -402,7 +415,7 @@ module sdc_controller #(
             // Final read completion is also generated by the stable core when drained.
             state <= COMPLETE;
           end else if (hdd_cmd_req) begin
-            block_left <= remaining < block_size ? remaining[4:0] : block_size;
+            block_left <= block_length(remaining, block_size);
             state <= SECTOR_START;
           end
         end
@@ -444,7 +457,7 @@ module sdc_controller #(
           end else if (block_left == 1) begin
             status_value <= 8'h10;
             after_status <= WAIT_WRITE;
-            block_left <= remaining - 1 < block_size ? remaining[4:0] - 1'b1 : block_size;
+            block_left <= block_length(remaining - 9'd1, block_size);
             state <= STATUS;
           end else state <= WAIT_WRITE;
         end
@@ -472,16 +485,14 @@ module sdc_controller #(
             3:  rdb_match <= rdb_match && buffer_read == "K";
             66: parsed_cylinders[15:8] <= buffer_read;
             67: parsed_cylinders[7:0] <= buffer_read;
-            70: parsed_sectors[15:8] <= buffer_read;
-            71: parsed_sectors[7:0] <= buffer_read;
-            74: parsed_heads[15:8] <= buffer_read;
-            75: parsed_heads[7:0] <= buffer_read;
+            71: parsed_sectors <= buffer_read;
+            75: parsed_heads <= buffer_read[4:0];
           endcase
           buffer_addr <= buffer_addr + 1'b1;
           state <= buffer_addr == 75 ? PROBE_FINISH : PROBE_GAP;
         end
         PROBE_FINISH: begin
-          if (!mount_event && !amiga_reset) begin
+          if (!mount_event) begin
             if (probe_more) begin
               lba <= lba + 1'b1;
               state <= PROBE_START;
@@ -512,10 +523,6 @@ module sdc_controller #(
         state <= IDLE;
         sector_request <= 0;
       end
-      if (amiga_reset) begin
-        state <= IDLE;
-        sector_request <= 0;
-      end
       if (timed_out && state != IDLE) begin
         // Consume the timeout so ERROR_REG -> ERROR_GAP -> STATUS can finish.
         timer <= 0;
@@ -531,16 +538,15 @@ module sdc_controller #(
         end
       end
       // Media invalidation has final priority, including probe completion/error/timeout.
-      // Warm Amiga reset retains mounted geometry but clears SET MULTIPLE MODE state.
+      // Warm Amiga reset retains mounted geometry and restores the default block size.
       for (drive = 0; drive < 2; drive = drive + 1) begin
         if (image_mounted[4+drive]) begin
-          // Reject unaligned/oversized images before any narrowed capacity can be used.
-          mounted[drive] <= image_size >= 512 && image_size <= 64'h2000000000 && image_size[8:0] == 0;
+          // Like NanoMig, count only complete sectors. image_size[37:9] drops any trailing bytes.
+          mounted[drive] <= image_size >= 512 && image_size <= 64'h2000000000;
           examined[drive] <= 0;
           present[drive] <= 0;
-          multiple[drive] <= 0;
         end
-        if (amiga_reset) multiple[drive] <= 0;
+        if (amiga_reset || image_mounted[4+drive]) multiple[drive] <= DEFAULT_MULTIPLE;
       end
     end
   end
