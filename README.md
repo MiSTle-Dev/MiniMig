@@ -92,7 +92,8 @@ Its compressed payload has a dedicated 2048-byte EBR; changes are generated with
 The core searches **sectors 0–15** of a whole-disk HDF for the first `RDSK` header. Like NanoMig, it uses the low
 16 bits of the cylinder count, 5 bits of the head count and 8 bits of the sectors per track. Unusual geometry
 does not prevent detection, though software using CHS still needs usable geometry. Guest sector 0 always maps
-to the start of the image. HDF files must contain whole 512-byte sectors and fit within LBA28 addressing.
+to the start of the image. HDF files can range from 512 bytes to 128 GiB. The core exposes only complete
+512-byte sectors and ignores any trailing bytes.
 CD-ROM, raw-card/partition mounting and synthetic RDB creation are unsupported.
 
 ### Kickstart and core settings

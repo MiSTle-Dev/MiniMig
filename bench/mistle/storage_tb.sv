@@ -588,8 +588,32 @@ module storage_tb;
     if (!backend.error || requests != before_requests) $fatal(1, "image end crossing accepted with zero CHS");
     reject_image(0);
     reject_image(511);
-    reject_image(513);
+    reject_image(64'h2000000001);
     reject_image(64'h2000000200);
+
+    // A partial trailing sector contributes neither capacity nor an RDB probe location.
+    rdb_sector[1] = 1;
+    before_requests = requests;
+    mount_image(1, 1023);
+    probe_done(1);
+    if (dut.present[1] !== 0 || requests != before_requests + 1 || active_sector !== 0)
+      $fatal(1, "RDB search reached a partial sector");
+    rdb_sector[1] = 0;
+    mount_image(1, 513);
+    probe_done(1);
+    check_identify(1, 1, 0, 0, 0, 0);
+    issue(8'h20, 1, 0, 1);
+    read_sector(5, 0);
+    idle;
+    before_requests = requests;
+    issue(8'h20, 1, 1, 1);
+    idle;
+    if (!backend.error || backend.tfr[1] !== 8'h10 || requests != before_requests)
+      $fatal(1, "partial sector read did not return IDNF");
+    issue(8'h30, 1, 0, 2);
+    idle;
+    if (!backend.error || backend.tfr[1] !== 8'h10 || requests != before_requests)
+      $fatal(1, "write crossing into partial sector did not return IDNF");
 
     // The count for a maximum LBA28 image needs bit 28; its last sector is valid.
     rdb_cylinders[1] = 16'hffff;

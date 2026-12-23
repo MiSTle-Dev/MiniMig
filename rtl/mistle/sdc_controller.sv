@@ -531,8 +531,8 @@ module sdc_controller #(
       // Warm Amiga reset retains mounted geometry but clears SET MULTIPLE MODE state.
       for (drive = 0; drive < 2; drive = drive + 1) begin
         if (image_mounted[4+drive]) begin
-          // Reject unaligned/oversized images before any narrowed capacity can be used.
-          mounted[drive] <= image_size >= 512 && image_size <= 64'h2000000000 && image_size[8:0] == 0;
+          // Like NanoMig, count only complete sectors. image_size[37:9] drops any trailing bytes.
+          mounted[drive] <= image_size >= 512 && image_size <= 64'h2000000000;
           examined[drive] <= 0;
           present[drive] <= 0;
           multiple[drive] <= 0;
