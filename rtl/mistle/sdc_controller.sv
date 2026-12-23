@@ -53,6 +53,8 @@ module sdc_controller #(
   wire [15:0] cylinders = active_info[28:13];
   wire [4:0] heads = active_info[12:8];
   wire [7:0] sectors = active_info[7:0];
+  // The 8 KiB IDE FIFO holds one full 16-sector READ MULTIPLE block.
+  localparam [4:0] DEFAULT_MULTIPLE = 5'd16;
   reg [4:0] multiple[0:1];
   reg [5:0] generation;
   reg [7:0] taskfile[1:7];
@@ -256,7 +258,7 @@ module sdc_controller #(
       sector_request <= 0;
       timer <= 0;
       for (drive = 0; drive < 2; drive = drive + 1) begin
-        multiple[drive] <= 0;
+        multiple[drive] <= DEFAULT_MULTIPLE;
       end
     end else begin
       if (owner == OWN_HDD && sd_busy) sector_request <= 0;
@@ -528,16 +530,15 @@ module sdc_controller #(
         end
       end
       // Media invalidation has final priority, including probe completion/error/timeout.
-      // Warm Amiga reset retains mounted geometry but clears SET MULTIPLE MODE state.
+      // Warm Amiga reset retains mounted geometry and restores the default block size.
       for (drive = 0; drive < 2; drive = drive + 1) begin
         if (image_mounted[4+drive]) begin
           // Like NanoMig, count only complete sectors. image_size[37:9] drops any trailing bytes.
           mounted[drive] <= image_size >= 512 && image_size <= 64'h2000000000;
           examined[drive] <= 0;
           present[drive] <= 0;
-          multiple[drive] <= 0;
         end
-        if (amiga_reset) multiple[drive] <= 0;
+        if (amiga_reset || image_mounted[4+drive]) multiple[drive] <= DEFAULT_MULTIPLE;
       end
     end
   end

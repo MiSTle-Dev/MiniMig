@@ -96,6 +96,9 @@ to the start of the image. HDF files can range from 512 bytes to 128 GiB. The co
 512-byte sectors and ignores any trailing bytes.
 CD-ROM, raw-card/partition mounting and synthetic RDB creation are unsupported.
 
+ATA multiple mode starts at 16 sectors per block (8 KiB) after reset or image insertion. This is also the
+maximum block size. The guest can select a smaller block size or disable multiple mode separately for each drive.
+
 ### Kickstart and core settings
 
 Select a 256 KiB or 512 KiB Kickstart ROM through Companion. A 256 KiB ROM is mirrored in the 512 KiB SDRAM window.

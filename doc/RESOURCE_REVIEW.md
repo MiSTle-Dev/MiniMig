@@ -134,8 +134,9 @@ mount initialization and successful RDB probe commits; the active drive has an a
 probe; a simultaneous probe completion for the other drive waits for the write port. Remount invalidation also has
 priority over probe completion, failure and timeout in the validity registers.
 
-Cold reset clears validity without writing the RAM. Amiga reset retains mounted geometry and clears the separate
-multiple-mode registers. The first RDSK signature establishes drive presence even if the geometry fields truncate
+Cold reset clears validity without writing the RAM. Amiga reset retains mounted geometry. Both resets restore
+16-sector multiple mode on both drives. Image insertion restores it only on the affected drive.
+The first RDSK signature establishes drive presence even if the geometry fields truncate
 to zero. The parser uses NanoMig's field widths, and the 29-bit count preserves the full LBA28 image boundary.
 No EBR or new staging registers were added. This replaces the previous roughly 120 mapped payload
 registers with 116 logical RAM bits; actual FF/LUT savings and distributed RAM mapping remain unmeasured because FPGA

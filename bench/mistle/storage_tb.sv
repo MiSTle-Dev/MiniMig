@@ -57,8 +57,10 @@ module storage_tb;
   reg busy = 0, done = 0, sd_error = 0, strobe = 0;
   reg [8:0] byte_addr = 0;
   reg [7:0] read_data = 0;
+  // The guest needs 16 * 256 * 7 clocks to drain a full READ MULTIPLE block.
+  localparam integer TIMEOUT_CYCLES = 40000;
   sdc_controller #(
-      .TIMEOUT_CYCLES(20000)
+      .TIMEOUT_CYCLES(TIMEOUT_CYCLES)
   ) dut (
       .clk(clk),
       .reset(reset),
@@ -209,7 +211,8 @@ module storage_tb;
   task await_drq;
     integer timeout;
     timeout = 0;
-    while (!drq && timeout < 20000) begin
+    // DRQ for a full block follows all 16 simulated SD reads and FIFO fills.
+    while (!drq && timeout < 100000) begin
       tick(1);
       timeout = timeout + 1;
     end
@@ -330,6 +333,7 @@ module storage_tb;
         1, 54: expected = cylinders;
         3, 55: expected = heads;
         6, 56: expected = sectors;
+        47: expected = 16'h8010;
         57, 60: expected = capacity[15:0];
         58, 61: expected = {3'b0, capacity[28:16]};
         59: expected = multi == 0 ? 0 : 16'h0100 | multi;
@@ -370,6 +374,7 @@ module storage_tb;
     tick(8);
     @(negedge clk);
     reset = 0;
+    if (dut.multiple[0] !== 16 || dut.multiple[1] !== 16) $fatal(1, "cold reset multiple mode");
     check_reset_status(8'h00);
     // The RAM is initially unknown: validity must prevent a command from consuming it.
     before_requests = requests;
@@ -401,8 +406,8 @@ module storage_tb;
     wait (dut.examined == 3);
     tick(4);
     if (requests != before_requests + 3) $fatal(1, "expected one master and two slave probe reads");
-    check_identify(0, 411648, 64, 2, 11, 0);
-    check_identify(1, 1000, 64, 4, 17, 0);
+    check_identify(0, 411648, 64, 2, 11, 16);
+    check_identify(1, 1000, 64, 4, 17, 16);
     // The RDB supplies geometry only. Guest LBA 0 still maps to image sector 0.
     issue(8'h20, 1, 0, 1);
     read_sector(5, 0);
@@ -427,10 +432,40 @@ module storage_tb;
     read_sector(5, 16);
     read_sector(5, 17);
     idle;
+    // No SET MULTIPLE MODE yet. Fill the entire FIFO, then transfer a short final block.
+    before_requests = requests;
+    issue(8'hc4, 0, 20, 17);
+    await_drq;
+    if (requests != before_requests + 16) $fatal(1, "wrong default read block size");
+    for (integer sec = 20; sec < 37; sec = sec + 1) read_sector(4, sec);
+    idle;
+    if (backend.error || requests != before_requests + 17) $fatal(1, "default multiple read failed");
+    issue(8'hc5, 1, 200, 17);
+    for (integer sec = 0; sec < 17; sec = sec + 1) begin
+      await_drq;
+      for (integer i = 0; i < 256; i = i + 1) write_word({sec[7:0], i[7:0]});
+      wait (done);
+      if (!active_write || selected != 5 || active_sector != 200 + sec) $fatal(1, "wrong multiple write target");
+      for (integer i = 0; i < 256; i = i + 1)
+        if (written[2*i] !== sec[7:0] || written[2*i+1] !== i[7:0]) $fatal(1, "default multiple write payload");
+    end
+    idle;
+    if (backend.error) $fatal(1, "default multiple write failed");
+    // Do not advertise or accept a block larger than the FIFO.
+    issue(8'hc6, 0, 0, 32);
+    idle;
+    if (!backend.error || dut.multiple[0] !== 16) $fatal(1, "32-sector multiple mode accepted");
+    issue(8'hc6, 0, 0, 0);
+    idle;
+    check_identify(0, 411648, 64, 2, 11, 0);
+    check_identify(1, 1000, 64, 4, 17, 16);
     before_requests = requests;
     issue(8'hc4, 0, 20, 1);
     idle;
-    if (requests != before_requests || !backend.error) $fatal(1, "multiple mode starts enabled");
+    if (requests != before_requests || !backend.error) $fatal(1, "disabled multiple read accepted");
+    issue(8'hc5, 0, 20, 1);
+    idle;
+    if (requests != before_requests || !backend.error) $fatal(1, "disabled multiple write accepted");
     issue(8'hc6, 0, 0, 2);
     idle;
     issue(8'hc6, 0, 0, 3);
@@ -455,7 +490,10 @@ module storage_tb;
     idle;
     for (integer i = 0; i < 256; i = i + 1)
     if (written[2*i] !== 8'd2 || written[2*i+1] !== i[7:0]) $fatal(1, "multiple write lost payload %0d", i);
-    // Drive 1 mount replacement is recognized even while already mounted.
+    // Replacing drive 1 restores its default without changing drive 0.
+    issue(8'hc6, 1, 0, 4);
+    idle;
+    check_identify(1, 1000, 64, 4, 17, 4);
     @(negedge clk);
     image_size = 512 * 2000;
     mounted = 8'h20;
@@ -464,7 +502,8 @@ module storage_tb;
     mounted = 0;
     wait (dut.examined == 3);
     tick(4);
-    check_identify(1, 2000, 64, 4, 17, 0);
+    check_identify(1, 2000, 64, 4, 17, 16);
+    check_identify(0, 411648, 64, 2, 11, 2);
     // Concurrent floppy/HDD activity keeps payload/completion ownership separate.
     issue(8'h20, 0, 80, 1);
     @(negedge clk);
@@ -563,7 +602,7 @@ module storage_tb;
     if (!backend.error) $fatal(1, "SD write failure not propagated");
     // Probe through sector 15, never sector 16 or beyond the end of a short image.
     check_rdb_search(1000, 15, 16, 1);
-    check_identify(1, 1000, 64, 4, 17, 0);
+    check_identify(1, 1000, 64, 4, 17, 16);
     check_rdb_search(1000, 16, 16, 0);
     check_rdb_search(3, 3, 3, 0);
     check_rdb_search(1, 0, 1, 1);
@@ -571,13 +610,13 @@ module storage_tb;
     rdb_heads[1] = 16'h0131;
     rdb_sectors[1] = 16'h0111;
     check_rdb_search(3000, 0, 1, 1);
-    check_identify(1, 3000, 64, 17, 17, 0);
+    check_identify(1, 3000, 64, 17, 17, 16);
     // A 1.8 GiB image with unusable CHS still exposes the full image through LBA.
     rdb_cylinders[1] = 0;
     rdb_heads[1] = 32;
     rdb_sectors[1] = 256;
     check_rdb_search(3774464, 0, 1, 1);
-    check_identify(1, 3774464, 0, 0, 0, 0);
+    check_identify(1, 3774464, 0, 0, 0, 16);
     issue(8'h20, 1, 3774463, 1);
     read_sector(5, 3774463);
     idle;
@@ -601,7 +640,7 @@ module storage_tb;
     rdb_sector[1] = 0;
     mount_image(1, 513);
     probe_done(1);
-    check_identify(1, 1, 0, 0, 0, 0);
+    check_identify(1, 1, 0, 0, 0, 16);
     issue(8'h20, 1, 0, 1);
     read_sector(5, 0);
     idle;
@@ -621,7 +660,7 @@ module storage_tb;
     rdb_sectors[1] = 255;
     mount_image(1, 64'h2000000000);
     probe_done(1);
-    check_identify(1, 29'h10000000, 16'hffff, 16, 255, 0);
+    check_identify(1, 29'h10000000, 16'hffff, 16, 255, 16);
     issue(8'h20, 1, 32'h0fffffff, 1);
     read_sector(5, 32'h0fffffff);
     idle;
@@ -650,7 +689,7 @@ module storage_tb;
     rdb_sector[1] = 0;
     mount_image(1, 512 * 3500);
     probe_done(1);
-    check_identify(1, 3500, 64, 4, 17, 0);
+    check_identify(1, 3500, 64, 4, 17, 16);
 
     // Remount on the exact probe-commit cycle must invalidate the old row.
     mount_image(1, 512 * 3000);
@@ -659,7 +698,7 @@ module storage_tb;
     #1;
     if (dut.present[1] !== 0 || dut.examined[1] !== 0) $fatal(1, "stale probe won over remount");
     probe_done(1);
-    check_identify(1, 4000, 64, 4, 17, 0);
+    check_identify(1, 4000, 64, 4, 17, 16);
 
     // A mount on the other drive takes the single write port; retry this probe's commit.
     mount_image(0, 512 * 5000);
@@ -670,10 +709,10 @@ module storage_tb;
       $fatal(1, "probe did not defer to other-drive mount");
     probe_done(0);
     probe_done(1);
-    check_identify(0, 5000, 64, 2, 11, 0);
-    check_identify(1, 6000, 64, 4, 17, 0);
+    check_identify(0, 5000, 64, 2, 11, 16);
+    check_identify(1, 6000, 64, 4, 17, 16);
 
-    // Warm reset retains media but disables multiple mode independently of RAM payload.
+    // Warm reset retains media and restores the default multiple mode.
     issue(8'hc6, 1, 0, 8);
     idle;
     check_identify(1, 6000, 64, 4, 17, 8);
@@ -683,7 +722,7 @@ module storage_tb;
     @(negedge clk);
     amiga_reset = 0;
     check_reset_status(8'h40);
-    check_identify(1, 6000, 64, 4, 17, 0);
+    check_identify(1, 6000, 64, 4, 17, 16);
     // Reset on the commit cycle must not discard the result or repeat either read.
     before_requests = requests;
     rdb_sector[1] = 1;
@@ -697,7 +736,7 @@ module storage_tb;
     amiga_reset = 0;
     idle;
     if (requests != before_requests + 2) $fatal(1, "reset repeated RDB search");
-    check_identify(1, 7000, 64, 4, 17, 0);
+    check_identify(1, 7000, 64, 4, 17, 16);
     // Mount while reset is held. A stale floppy request must not block or interrupt the probe.
     @(negedge clk);
     amiga_reset = 1;
@@ -710,7 +749,7 @@ module storage_tb;
     @(negedge clk);
     fdc_rd = 0;
     amiga_reset = 0;
-    check_identify(1, 7500, 64, 4, 17, 0);
+    check_identify(1, 7500, 64, 4, 17, 16);
     rdb_sector[1] = 0;
 
     // Cold reset invalidates retained RAM; commands cannot use it before a new mount/probe.
@@ -726,7 +765,7 @@ module storage_tb;
       $fatal(1, "cold reset exposed retained RAM");
     mount_image(1, 512 * 8000);
     probe_done(1);
-    check_identify(1, 8000, 64, 4, 17, 0);
+    check_identify(1, 8000, 64, 4, 17, 16);
 
     // An accepted SD read may outlive the IDE timeout. Complete the ATA error
     // once, retain transport ownership until it drains, then allow a new command.
@@ -734,7 +773,7 @@ module storage_tb;
     stall_transport = 1;
     issue(8'h20, 1, 1, 1);
     wait (busy);
-    tick(20100);
+    tick(TIMEOUT_CYCLES + 100);
     #1;
     if (dut.state != dut.IDLE || metadata[9] || drq || !backend.error || backend.tfr[1] != 8'h40)
       $fatal(1, "read timeout failed to finish ATA error state=%0d meta=%h", dut.state, metadata);
@@ -743,18 +782,18 @@ module storage_tb;
     @(negedge clk);
     stall_transport = 0;
     idle;
-    check_identify(1, 8000, 64, 4, 17, 0);
+    check_identify(1, 8000, 64, 4, 17, 16);
 
     // A guest that never supplies write data must lose DRQ and BSY on timeout.
     before_requests = requests;
     issue(8'h30, 1, 2, 1);
     await_drq;
-    tick(20100);
+    tick(TIMEOUT_CYCLES + 100);
     #1;
     if (dut.state != dut.IDLE || metadata[9] || drq || !backend.error || backend.tfr[1] != 8'h40)
       $fatal(1, "write-data timeout failed to finish ATA error state=%0d meta=%h", dut.state, metadata);
     if (requests != before_requests) $fatal(1, "write-data timeout started an SD transaction");
-    check_identify(1, 8000, 64, 4, 17, 0);
+    check_identify(1, 8000, 64, 4, 17, 16);
     $display("PASS storage: IDE/FIFO, bounds, CHS, multiple mode, arbitration, reset, remount, geometry RAM, timeout");
     $finish;
   end
