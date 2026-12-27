@@ -560,6 +560,9 @@ TG68K #(
 	.sdram64meg(ram_64meg)
 ) tg68k (
 	.clk          (CLK_114          ),
+`ifdef MINIMIG_FPU
+	.clk28        (CLK_28           ),
+`endif
 	.reset        (tg68_rstn        ),
 	.clkena_in    (tg68_ena28       ),
 	.IPL          (tg68_IPL         ),
