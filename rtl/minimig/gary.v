@@ -94,12 +94,15 @@ module gary
 	output	sel_ide,				//select $DAxxxx
 	output	sel_toccata,            //select toccata sound card
 	output	sel_control,            //select toccata sound card
+	output	sel_nanoport,           //select network card
 	output	sel_gayle,				//select $DExxxx
 	output	sel_autoconfig,		// select $E8xxxx
 	output   sel_drivesounds,     // select $EAxxxx - $EFxxxx
 	input		[5:0] board_configured,  //autoconfig board configured, base address valid
 	input		[7:0] toccata_base_addr, //base address for the Toccata sound card
-	input		[7:0] control_base_addr  //base address for the Toccata sound card
+	input		[7:0] control_base_addr, //base address for the Toccata sound card
+	input		[7:0] nanoport_base_addr, //base address for the network card
+	input		nanoport_configured
 );
 
 wire	[2:0] t_sel_slow;
@@ -180,6 +183,8 @@ assign sel_rtc = (cpu_address_in[23:16]==8'b1101_1100) ? 1'b1 : 1'b0;   //RTC re
 assign sel_toccata = (cpu_address_in[23:16] == toccata_base_addr) && board_configured[4] ? 1'b1 : 1'b0; //Toccata sound card at $E90000 - $E9FFFF
 
 assign sel_control = (cpu_address_in[23:16] == control_base_addr) && board_configured[5] ? 1'b1 : 1'b0; //Control board at $EA0000 - $EAFFFF
+
+assign sel_nanoport = (cpu_address_in[23:16] == nanoport_base_addr) && nanoport_configured; //Network card, 64k in the Zorro II IO space
 
 assign sel_reg = cpu_address_in[23:21]==3'b110 ? ~(|t_sel_slow | sel_rtc | sel_ide | sel_gayle) : 1'b0;		//chip registers at $DF0000 - $DFFFFF
 

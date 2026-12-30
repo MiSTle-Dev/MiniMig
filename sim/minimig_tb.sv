@@ -1,5 +1,6 @@
 // NanoMig-style simulation wrapper around the actual stable MiniMig virtual top.
 // The native SD controller and Companion image BFM are included; physical PLLs/HDMI are not.
+`include "minimig_board.vh"
 module minimig_tb (
     input clk114,
     input por,
@@ -122,6 +123,52 @@ module minimig_tb (
       .host_req(host_req),
       .host_ack(host_ack)
   );
+`ifdef MINIMIG_NANOPORT
+  // Stands in for the Companion: every queued TX frame is copied into the next
+  // RX slot (RX_PUT, one byte every 8 clocks) and released (TX_DONE).
+  wire np_irq;
+  wire [7:0] np_sck_q;
+  reg np_strobe = 0, np_start = 0, np_iack = 0, np_rd = 0;
+  reg [7:0] np_data = 0;
+  reg [13:0] np_cnt = 0;
+  reg [1:0] np_state = 0;
+  always @(posedge clk28) begin
+    np_strobe <= 0;
+    np_start <= 0;
+    np_rd <= 0;
+    np_iack <= np_irq;
+    case (np_state)
+      0:
+      if (core.minimig.gen_nanoport.nanoport.tx_used != 0) begin
+        np_strobe <= 1;
+        np_start <= 1;
+        np_data <= 1;
+        np_cnt <= 0;
+        np_state <= 1;
+      end
+      1: begin
+        np_cnt <= np_cnt + 1;
+        np_rd  <= np_cnt[2:0] == 1;
+        if (np_cnt[2:0] == 6) begin
+          np_strobe <= 1;
+          np_data   <= np_sck_q;
+          if (np_cnt[13:3] == 1515) np_state <= 2;
+        end
+      end
+      2: begin
+        np_strobe <= 1;
+        np_start <= 1;
+        np_data <= 3;
+        np_cnt <= 0;
+        np_state <= 3;
+      end
+      3: begin
+        np_cnt <= np_cnt + 1;
+        if (np_cnt == 7) np_state <= 0;
+      end
+    endcase
+  end
+`endif
   minimig_virtual_top #(
       .havertg(1),
       .haveaudio(0),
@@ -157,6 +204,17 @@ module minimig_tb (
       .COMP_KMS_DATA(kms_type == 2 ? {kms_data[7], amiga_key} : kms_data),
       .COMP_MOUSE_BUTTONS(mouse_buttons),
       .COMP_RTC(64'b0),
+`ifdef MINIMIG_NANOPORT
+      .NP_STROBE(np_strobe),
+      .NP_START(np_start),
+      .NP_DATA(np_data),
+      .NP_IRQ(np_irq),
+      .NP_IACK(np_iack),
+      .NP_SCK(clk28),
+      .NP_SCK_RD(np_rd),
+      .NP_SCK_IDX(np_cnt[13:3]),
+      .NP_SCK_Q(np_sck_q),
+`endif
       .ROM_HOST_ADDR(host_addr),
       .ROM_HOST_DATA(host_data),
       .ROM_HOST_REQ(host_req),

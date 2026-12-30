@@ -22,6 +22,10 @@ python3 bench/mistle/run.py control kickstart
 - `control_tb.sv` sends real MODE1 Companion SPI transactions and checks CPU/RAM encodings, reset latching, overclock
   gating, chipset settings, u8g2 tile writes and OSD guest-input suppression. It reads the full menu at 10 and 20 MHz
   with a 28.57 MHz local clock and 100 ns of extra delay between bytes.
+- `nanoport_tb.sv` passes frames in both directions between the CPU port of the network card and back-to-back
+  Companion SPI transactions, and checks status words, interrupts, a full RX ring and ring reset.
+- `rtc_tb.sv` sends the Companion's time command through the system controller and checks the clock registers over
+  minute, hour, day, month, year and leap year changes.
 - `kickstart_tb.sv` transfers complete 256/512 KiB streams across unrelated clocks, checks every SDRAM host write and
   address, 256 KiB mirroring, delayed acknowledgements, invalid selection and interrupted-upload timeout/retry.
 

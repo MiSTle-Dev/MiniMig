@@ -153,6 +153,7 @@ module minimig #(
 	parameter wide_hblank = 1'b0,
 	parameter usepaulaaudiofilter = 1'b0,
 	parameter usetoccata = 1'b0,
+	parameter usenanoport = 1'b0,
 	parameter toccata_clk_hz = 28_359_380
 )
 (
@@ -329,6 +330,18 @@ module minimig #(
 	output	rtg_linecompare,
 
 	output	ntscmode,		//PAL/NTSC video mode selection
+	// Network card to Companion, all on clk except np_sck*
+	input	np_strobe,
+	input	np_start,
+	input	[7:0] np_data,
+	output	[7:0] np_reply,
+	output	np_irq,
+	input	np_iack,
+	input	np_sck,
+	input	np_sck_rd,
+	input	[10:0] np_sck_idx,
+	output	[7:0] np_sck_q,
+
 	input	 ext_int2,		// External interrupt for Akiko
 	input	 ext_int6,		// External interrupt for AHI audio
 	input   [1:0] ram_64meg
@@ -401,6 +414,9 @@ wire		sel_rtc;      // RTC select
 wire		sel_toccata; // Toccata sound card select
 wire		sel_control; // Control board select
 wire		sel_autoconfig;
+wire		sel_nanoport; // Network card select
+wire		int2_np;
+wire	[15:0] np_data_out;
 wire		int2;					//intterrupt 2
 wire		int3;					//intterrupt 3
 wire		int6;					//intterrupt 6
@@ -665,7 +681,7 @@ paula #(.usepaulaaudiofilter(usepaulaaudiofilter)) PAULA1
 	.sof(sof),
 	.strhor(strhor_paula),
 	.vblint(vbl_int),
-	.int2(int2|gayle_irq|ext_int2),
+	.int2(int2|gayle_irq|ext_int2|int2_np),
 	.int3(int3),
 	.int6(int6|ext_int6|int6_toc),
 	._ipl(_iplx),
@@ -1148,6 +1164,8 @@ assign cpu_data_in2 = chip48[47:32];
 
 wire [7:0] toccata_base_addr; // IO base address for Toccata card
 wire [7:0] control_base_addr; // IO base address for control card
+wire [7:0] nanoport_base_addr; // IO base address for the network card
+wire nanoport_configured;
 wire [5:0] board_configured_i;// IO board configured
 
 //instantiate gary
@@ -1194,6 +1212,7 @@ gary GARY1
 	.sel_rtc(sel_rtc),
 	.sel_toccata(sel_toccata),
 	.sel_control(sel_control),
+	.sel_nanoport(sel_nanoport),
 	.sel_ide(sel_ide),
 	.sel_gayle(sel_gayle),
 	.sel_autoconfig(sel_autoconfig),
@@ -1201,7 +1220,9 @@ gary GARY1
 	// Auto config IO BASE
 	.board_configured(board_configured_i),
 	.toccata_base_addr(toccata_base_addr),
-	.control_base_addr(control_base_addr)
+	.control_base_addr(control_base_addr),
+	.nanoport_base_addr(nanoport_base_addr),
+	.nanoport_configured(nanoport_configured)
 );
 
 gayle GAYLE1
@@ -1304,7 +1325,7 @@ assign allow32bit= &cpu_config[1:0];
 assign allow32bit = 1'b0;
 `endif
 
-minimig_autoconfig#(.TOCCATA_SND(MMTOC),.CONTROL_BOARD(MMCB)) autoconfig
+minimig_autoconfig#(.TOCCATA_SND(MMTOC),.CONTROL_BOARD(MMCB),.NANOPORT(usenanoport)) autoconfig
 (
 	.clk(clk),
 	.clk7_en(clk7_en),
@@ -1324,7 +1345,9 @@ minimig_autoconfig#(.TOCCATA_SND(MMTOC),.CONTROL_BOARD(MMCB)) autoconfig
 	.board_shutup(),
 	.autoconfig_done(),
 	.toccata_base_addr(toccata_base_addr),
-	.control_base_addr(control_base_addr)
+	.control_base_addr(control_base_addr),
+	.nanoport_base_addr(nanoport_base_addr),
+	.nanoport_configured(nanoport_configured)
 );
 
 assign board_configured = board_configured_i;
@@ -1356,6 +1379,58 @@ generate
 		assign toc_data_out = 16'h0000;
 		assign ldata_toc = 16'd0;
 		assign rdata_toc = 16'd0;
+	end
+endgenerate
+
+// Network card on the 16 bit chip bus. Reads have no side effects, writes
+// must reach the card exactly once per bus cycle.
+generate
+	if (usenanoport) begin : gen_nanoport
+		reg np_written;
+		reg np_rd;
+		wire np_write = sel_nanoport && (cpu_hwr || cpu_lwr);
+		wire [15:0] np_q;
+
+		always @(posedge clk) begin
+			np_rd <= sel_nanoport && cpu_rd;
+			// the write strobe may outlast the address strobe
+			if (np_write)
+				np_written <= 1'b1;
+			else if (_cpu_as)
+				np_written <= 1'b0;
+		end
+
+		assign np_data_out = np_rd ? np_q : 16'h0000;
+
+		nanoport nanoport (
+			.clk(clk),
+			.reset(reset),
+			.cpu_req(np_write && !np_written),
+			.cpu_we(1'b1),
+			.cpu_addr(cpu_address_out[15:1]),
+			.cpu_uds_n(!cpu_hwr),
+			.cpu_lds_n(!cpu_lwr),
+			.cpu_din(cpu_data_out),
+			.cpu_dout(np_q),
+			.cpu_ack(),
+			.int2(int2_np),
+			.spi_strobe(np_strobe),
+			.spi_start(np_start),
+			.spi_din(np_data),
+			.spi_dout(np_reply),
+			.mcu_int(np_irq),
+			.mcu_iack(np_iack),
+			.sck(np_sck),
+			.sck_rd(np_sck_rd),
+			.sck_idx(np_sck_idx),
+			.sck_q(np_sck_q)
+		);
+	end else begin : gen_no_nanoport
+		assign np_data_out = 16'h0000;
+		assign int2_np = 1'b0;
+		assign np_reply = 8'h00;
+		assign np_irq = 1'b0;
+		assign np_sck_q = 8'h00;
 	end
 endgenerate
 
@@ -1437,6 +1512,7 @@ assign cpu_data_in[15:0] = gary_data_out[15:0]
 				| rtc_data_out
 				| toc_data_out[15:0]
 				| ctrl_data_out
+				| np_data_out
 				| autoconfig_data_out;
 
 assign custom_data_out[15:0] = agnus_data_out[15:0]

@@ -81,18 +81,18 @@ begin
   ram[z3base3+'h26/2] = 4'b1100;   // Serial no: 3
 
 
-  // Ethernet
+  // NanoPort network card, manufacturer 2011 (0x07DB), product 0x4E
 
-  ram[ethbase+'h0] = 4'b1000;      // Zorro-III card, no link, no ROM
-  ram[ethbase+'h2/2] = 4'b0001;    // Next board not related, size 'h40k
-  ram[ethbase+'h4/2] = 4'b1101;    // ProductID = 0x20 (only setting upper nybble)
-  ram[ethbase+'h8/2] = 4'b1110;    // Not memory, silenceable, normal size, Zorro III
-  ram[ethbase+'ha/2] = 4'b1101;    // logical size 'h40k
-  ram[ethbase+'h10/2] = 4'b1110;   // Manufacturer ID: 0x139c
-  ram[ethbase+'h12/2] = 4'b1100;
-  ram[ethbase+'h14/2] = 4'b0110;
-  ram[ethbase+'h16/2] = 4'b0011;
-  ram[ethbase+'h26/2] = 4'b1100;   // Serial no: 3
+  ram[ethbase+'h0] = 4'b1100;      // Zorro-II card, no link, no ROM
+  ram[ethbase+'h2/2] = 4'b0001;    // Next board not related, size 'h64k
+  // Inverted from here on
+  ram[ethbase+'h4/2] = 4'b1011;    // ProductID = 0x4E
+  ram[ethbase+'h6/2] = 4'b0001;
+  ram[ethbase+'h10/2] = 4'b1111;   // Manufacturer ID: 0x07DB
+  ram[ethbase+'h12/2] = 4'b1000;
+  ram[ethbase+'h14/2] = 4'b0010;
+  ram[ethbase+'h16/2] = 4'b0100;
+  ram[ethbase+'h26/2] = 4'b1110;   // Serial no: 1
 
   // Toccata sound card
 

@@ -1,4 +1,4 @@
-.PHONY: test menu zero xl sim smoke
+.PHONY: test menu zero xl xl-fpu sim smoke
 
 test:
 	python3 bench/mistle/run.py
@@ -13,6 +13,9 @@ zero:
 
 xl:
 	./fpga/icepi-zero-xl/build.sh
+
+xl-fpu:
+	./fpga/icepi-zero-xl-fpu/build.sh
 
 sim:
 	$(MAKE) -C sim all

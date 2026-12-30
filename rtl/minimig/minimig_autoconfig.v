@@ -2,7 +2,8 @@
 
 module minimig_autoconfig #(
 	parameter TOCCATA_SND = 1'b0, // Toccata sound card enabled?
-	parameter CONTROL_BOARD = 1'b0 // Control board enabled?
+	parameter CONTROL_BOARD = 1'b0, // Control board enabled?
+	parameter NANOPORT = 1'b0 // Network card enabled?
 ) (
 	input clk,
 	input clk7_en,
@@ -22,9 +23,16 @@ module minimig_autoconfig #(
 	output reg [5:0] board_shutup,
 	output reg [7:0] toccata_base_addr, // Base address for the cards
 	output reg [7:0] control_base_addr, // Base address for the cards
+	output reg [7:0] nanoport_base_addr, // Base address for the cards
+	output reg nanoport_configured,
 	output reg autoconfig_done
 );
 
+
+// The chain is RAM, Toccata, network card, control board, NULL device
+localparam [2:0] AC_AFTER_NET = CONTROL_BOARD ? 3'b110 : 3'b111;
+localparam [2:0] AC_AFTER_TOC = NANOPORT ? 3'b100 : AC_AFTER_NET;
+localparam [2:0] AC_AFTER_RAM = TOCCATA_SND ? 3'b101 : AC_AFTER_TOC;
 
 reg [2:0] acdevice;
 reg [3:0] ramsize;
@@ -63,6 +71,8 @@ begin
 		board_shutup<=6'b000000;
 		autoconfig_done<=1'b0;
 		toccata_base_addr<=8'h0;
+		nanoport_base_addr<=8'h0;
+		nanoport_configured<=1'b0;
 	end
 	
 	if(init)
@@ -77,7 +87,7 @@ begin
 		rom_we<=1'b1;
 	
 		// Either 1st board (ZII fast RAM) or null board if RAM is disabled
-		acdevice <= |fastram_config ? 3'b000 : (TOCCATA_SND == 1'b1 ? 3'b101 : 3'b111);
+		acdevice <= |fastram_config ? 3'b000 : AC_AFTER_RAM;
 		init<=1'b0;
 	end
 	else
@@ -98,12 +108,17 @@ begin
 								rom_we<=1'b1;
 
 								board_configured[0] <= 1'b1;
-								acdevice<=(&fastram_config & m68020) ? 3'b001 : (TOCCATA_SND == 1'b1 ? 3'b101 : 3'b111); // ZIII RAM or Toccata next
+								acdevice<=(&fastram_config & m68020) ? 3'b001 : AC_AFTER_RAM; // ZIII RAM or Toccata next
 							end
 						3'b101: begin // Toccata sound card
 								board_configured[4] <= 1'b1;
-								acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111; // NULL device to terminate the chain
+								acdevice<=AC_AFTER_TOC;
 								toccata_base_addr <= data_in[7:0]; // Store Toccata base address
+							end
+						3'b100: begin // Network card
+								nanoport_configured <= 1'b1;
+								acdevice<=AC_AFTER_NET;
+								nanoport_base_addr <= data_in[7:0]; // Store network card base address
 							end
 						3'b110: begin // Minimig Control board
 								board_configured[5] <= 1'b1;
@@ -137,15 +152,7 @@ begin
 							end
 						3'b011 : begin // ZIII RAM 3 - Use leftover space in the memory map.
 								board_configured[3] <= 1'b1;
-								if (TOCCATA_SND == 1'b1) begin
-									acdevice<=3'b101; // Toccata sound card
-								end else begin
-									acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111; // Either control board or NULL device to terminate the chain
-								end
-							end
-						3'b100 : begin // ETH
-								board_configured[3] <= 1'b1;
-								acdevice<=3'b111; // NULL device to terminate the chain
+								acdevice<=AC_AFTER_RAM;
 							end
 						default:
 							;
@@ -154,8 +161,11 @@ begin
 				9'h04c : begin // Zorro II / III shut up register
 					case(acdevice)
 						3'b101: begin // Shut up Toccata Sound card
-								acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111; // Either control board or NULL device to terminate the chain
+								acdevice<=AC_AFTER_TOC;
 								board_shutup[4] <= 1'b1;
+							end
+						3'b100: begin // Shut up network card
+								acdevice<=AC_AFTER_NET;
 							end
 						3'b110: begin // Shut up Control board
 								acdevice<=3'b111; // NULL device to terminate the chain

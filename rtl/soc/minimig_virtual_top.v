@@ -48,6 +48,17 @@ module minimig_virtual_top #(
 	input [7:0] COMP_KMS_DATA,
 	input [2:0] COMP_MOUSE_BUTTONS,
 	input [63:0] COMP_RTC,
+	// Network card to Companion, all on CLK_28 except NP_SCK*
+	input NP_STROBE,
+	input NP_START,
+	input [7:0] NP_DATA,
+	output [7:0] NP_REPLY,
+	output NP_IRQ,
+	input NP_IACK,
+	input NP_SCK,
+	input NP_SCK_RD,
+	input [10:0] NP_SCK_IDX,
+	output [7:0] NP_SCK_Q,
 	input [25:2] ROM_HOST_ADDR,
 	input [31:0] ROM_HOST_DATA,
 	input ROM_HOST_REQ,
@@ -560,6 +571,9 @@ TG68K #(
 	.sdram64meg(ram_64meg)
 ) tg68k (
 	.clk          (CLK_114          ),
+`ifdef MINIMIG_FPU
+	.clk28        (CLK_28           ),
+`endif
 	.reset        (tg68_rstn        ),
 	.clkena_in    (tg68_ena28       ),
 	.IPL          (tg68_IPL         ),
@@ -795,6 +809,12 @@ localparam usetoccata = 1'b1;
 localparam usetoccata = 1'b0;
 `endif
 
+`ifdef MINIMIG_NANOPORT
+localparam usenanoport = 1'b1;
+`else
+localparam usenanoport = 1'b0;
+`endif
+
 wire [15:0] ldata_toc;
 wire [15:0] rdata_toc;
 
@@ -846,6 +866,7 @@ minimig #(
 	.wide_hblank(0),
 	.usepaulaaudiofilter(usepaulaaudiofilter),
 	.usetoccata(usetoccata),
+	.usenanoport(usenanoport),
 	.toccata_clk_hz(clk_28_hz)
 ) minimig
 (
@@ -1003,6 +1024,16 @@ minimig #(
 	.rtg_linecompare(               ),
 
 
+	.np_strobe    (NP_STROBE        ),
+	.np_start     (NP_START         ),
+	.np_data      (NP_DATA          ),
+	.np_reply     (NP_REPLY         ),
+	.np_irq       (NP_IRQ           ),
+	.np_iack      (NP_IACK          ),
+	.np_sck       (NP_SCK           ),
+	.np_sck_rd    (NP_SCK_RD        ),
+	.np_sck_idx   (NP_SCK_IDX       ),
+	.np_sck_q     (NP_SCK_Q         ),
 	.ext_int2     (rtg_irq_28       ),
 	.ext_int6     (aud_int          ),
 	.ram_64meg    (ram_64meg[1:0]   )

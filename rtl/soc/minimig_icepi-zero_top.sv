@@ -237,10 +237,28 @@ module minimig_icepizero_top #(
   assign clk_rtg_5x = auxclks[0];
   assign clk_rtg = auxclks[1];
   assign clk_usb = auxclks[2];
-  wire spi_csn = spi_alt ?  gpio[8] : gpio[18];
-  wire spi_clk = spi_alt ? gpio[11] : gpio[24];
+  // Short spikes on clock or select shift the received bits, so filter both.
+  wire spi_csn, spi_clk;
+  spi_glitch_filter spi_csn_filter (
+      .in (spi_alt ? gpio[8] : gpio[18]),
+      .out(spi_csn)
+  );
+  spi_glitch_filter spi_clk_filter (
+      .in (spi_alt ? gpio[11] : gpio[24]),
+      .out(spi_clk)
+  );
   wire spi_din = spi_alt ? gpio[10] : gpio[25];
-  mistle_companion companion (
+`ifdef MINIMIG_NANOPORT
+  localparam NANOPORT = 1;
+`else
+  localparam NANOPORT = 0;
+`endif
+  wire np_strobe, np_start, np_irq, np_iack, np_sck_rd;
+  wire [7:0] np_data, np_reply, np_sck_q;
+  wire [10:0] np_sck_idx;
+  mistle_companion #(
+      .NANOPORT(NANOPORT)
+  ) companion (
       .boot_rom_ready(flash_ready),
       .rom_override(rom_override),
       .clk(clk_28m),
@@ -282,6 +300,15 @@ module minimig_icepizero_top #(
       .kms_data(kms_data),
       .keyboard_reset(keyboard_reset),
       .rtc_data(rtc_data),
+      .np_strobe(np_strobe),
+      .np_start(np_start),
+      .np_data(np_data),
+      .np_reply(np_reply),
+      .np_irq(np_irq),
+      .np_iack(np_iack),
+      .np_sck_rd(np_sck_rd),
+      .np_sck_idx(np_sck_idx),
+      .np_sck_q(np_sck_q),
       .host_addr(companion_host_addr),
       .host_data(companion_host_data),
       .host_req(companion_host_req),
@@ -332,6 +359,16 @@ module minimig_icepizero_top #(
       .COMP_KMS_DATA(kms_data),
       .COMP_MOUSE_BUTTONS(mouse_buttons),
       .COMP_RTC(rtc_data),
+      .NP_STROBE(np_strobe),
+      .NP_START(np_start),
+      .NP_DATA(np_data),
+      .NP_REPLY(np_reply),
+      .NP_IRQ(np_irq),
+      .NP_IACK(np_iack),
+      .NP_SCK(spi_clk),
+      .NP_SCK_RD(np_sck_rd),
+      .NP_SCK_IDX(np_sck_idx),
+      .NP_SCK_Q(np_sck_q),
       .ROM_HOST_ADDR(host_addr),
       .ROM_HOST_DATA(host_data),
       .ROM_HOST_REQ(host_req),
